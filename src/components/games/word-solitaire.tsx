@@ -20,7 +20,6 @@ import { Colors, DisplayText, Shadows } from '@/constants/theme';
 import {
   applyMove,
   betterWordSolitaireResult,
-  canPlace,
   dealLevel,
   dealWordSolitaire,
   drawCard,
@@ -50,12 +49,10 @@ type Mode = 'levels' | WSPackChoice;
 type LevelProgress = { level: number; unlocked: number; best: Record<string, number> };
 type Rect = { x: number; y: number; width: number; height: number };
 
-const MODES: readonly { id: Mode; name: string }[] = [{ id: 'levels', name: '闯关' }, ...WS_PACKS];
 const START_PROGRESS: LevelProgress = { level: 1, unlocked: 1, best: {} };
 
 const sourceKey = (source: WSSource) => (source.from === 'waste' ? 'waste' : `c${source.col}-${source.index}`);
 const targetKey = (target: WSTarget) => (target.to === 'slot' ? `slot${target.slot}` : `col${target.col}`);
-const dealKey = (mode: Mode, level: number) => (mode === 'levels' ? `levels:${level}` : mode);
 const dealFor = (mode: Mode, level: number) =>
   mode === 'levels' ? dealLevel(level) : dealWordSolitaire({ ...WS_DEFAULT_CONFIG, pack: mode });
 
@@ -63,9 +60,9 @@ const dealFor = (mode: Mode, level: number) =>
 export function WordSolitaire({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const [mode, setMode, modeHydrated] = usePersistentState<Mode>('game-word-solitaire-mode-v1', 'levels');
+  const [started, setStarted] = useState(false);
+  const [mode, setMode] = useState<Mode>('levels');
   const [progress, setProgress, progressHydrated] = usePersistentState<LevelProgress>('game-word-solitaire-levels-v1', START_PROGRESS);
-  const [dealt, setDealt] = useState(() => dealKey('levels', 1));
   const [game, setGame] = useState<WSState>(() => dealFor('levels', 1));
   const [history, setHistory] = useState<WSState[]>([]);
   const [selected, setSelected] = useState<WSSource | null>(null);
@@ -87,16 +84,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
   const won = isWordSolitaireWon(game);
   const totalCategories = Object.keys(game.info).length;
   const best = mode === 'levels' ? (progress.best[String(level)] != null ? { moves: progress.best[String(level)] } : null) : freeBest;
-
-  // 读到上次的模式和关卡后，如果还没开始玩，就按那个重新发牌
-  useEffect(() => {
-    if (!modeHydrated || !progressHydrated || game.moves > 0) return;
-    const key = dealKey(mode, level);
-    if (key === dealt) return;
-    setGame(dealFor(mode, level));
-    setDealt(key);
-    setHistory([]);
-  }, [modeHydrated, progressHydrated, mode, level, dealt, game.moves]);
 
   // 换了牌局（移动成功、撤销、重开）后，拖动偏移归零
   useEffect(() => {
@@ -263,7 +250,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
 
   function startGame(nextMode: Mode, nextLevel: number) {
     setGame(dealFor(nextMode, nextLevel));
-    setDealt(dealKey(nextMode, nextLevel));
     setHistory([]);
     setSelected(null);
     setDragging(null);
@@ -272,10 +258,11 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
     setMessage(null);
   }
 
-  function chooseMode(next: Mode) {
-    if (next === mode) return;
+  /** 开始页：开始闯关（当前关卡）或者某个自由模式 */
+  function launch(next: Mode) {
     setMode(next);
     startGame(next, level);
+    setStarted(true);
   }
 
   function goToLevel(next: number) {
@@ -298,18 +285,7 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
     ...game.columns.map((col) => col.down.length * downStep + Math.max(0, col.up.length - 1) * upStep + cardH),
   );
 
-  // 选中 / 拖动时能放的位置亮绿框；提示时来源和目标亮黄框
-  const selectedCards = selected ? pickCards(game, selected) : null;
-  const validTargets = new Set<string>();
-  if (selected && selectedCards) {
-    game.slots.forEach((_, slot) => {
-      if (canPlace(game, selectedCards, { to: 'slot', slot })) validTargets.add(`slot${slot}`);
-    });
-    game.columns.forEach((_, col) => {
-      if (selected.from === 'column' && selected.col === col) return;
-      if (canPlace(game, selectedCards, { to: 'column', col })) validTargets.add(`col${col}`);
-    });
-  }
+  // 不标出能放的位置，自己判断；只有点了「提示」才用黄框标出来源和目标
   const hintSource = hint?.kind === 'move' ? sourceKey(hint.source) : hint?.kind === 'draw' ? 'stock' : null;
   const hintTarget = hint?.kind === 'move' ? targetKey(hint.target) : null;
   const shakeFor = (key: string) => (shake?.key === key ? shake.n : 0);
@@ -324,17 +300,93 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
   const dragCol = dragging?.from === 'column' ? dragging.col : -1;
   const levelInfo = mode === 'levels' ? `${totalCategories} 类 · ${game.slots.length} 个槽` : null;
 
+  if (!started) {
+    const levelBest = progress.best[String(level)];
+    const inProgress = game.moves > 0 && !won;
+    return (
+      <View style={styles.page}>
+        <AuroraBackdrop height={420} />
+        <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭游戏"
+            onPress={onClose}
+            hitSlop={6}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+            <Ionicons name="close" size={22} color={Colors.light.text} />
+          </Pressable>
+          <View style={styles.iconButtonSpacer} />
+        </View>
+        <ScrollView contentContainerStyle={[styles.introContent, { paddingBottom: insets.bottom + 28 }]} showsVerticalScrollIndicator={false}>
+          <FadeInUp style={styles.introHero}>
+            <Text style={styles.introEmoji}>👑</Text>
+            <Text style={[styles.introTitle, DisplayText]}>分类接龙</Text>
+            <Text style={styles.introSubtitle}>把类别牌放进槽里，再把同类的牌一张张收进去</Text>
+          </FadeInUp>
+
+          <FadeInUp delay={80} style={styles.introCard}>
+            <Text style={styles.introCardLabel}>当前关卡</Text>
+            <Text style={[styles.introLevel, DisplayText]}>{progressHydrated ? `第 ${level} 关` : '…'}</Text>
+            <Text style={styles.introCardSub}>
+              {levelBest != null ? `本关最好 ${levelBest} 步` : '这一关还没通过'}
+              {progress.unlocked > 1 ? ` · 已解锁到第 ${progress.unlocked} 关` : ''}
+            </Text>
+            {inProgress ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setStarted(true)}
+                style={({ pressed }) => [styles.introButtonWrap, pressed && styles.pressed]}>
+                <GradientSurface style={styles.introButton}>
+                  <Text style={styles.introButtonText}>{mode === 'levels' ? `继续第 ${level} 关` : '继续这一局'}</Text>
+                </GradientSurface>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              disabled={!progressHydrated}
+              onPress={() => launch('levels')}
+              style={({ pressed }) => [inProgress ? styles.introSecondary : styles.introButtonWrap, pressed && styles.pressed]}>
+              {inProgress ? (
+                <Text style={styles.introSecondaryText}>{`重新开始第 ${level} 关`}</Text>
+              ) : (
+                <GradientSurface style={styles.introButton}>
+                  <Text style={styles.introButtonText}>开始闯关</Text>
+                </GradientSurface>
+              )}
+            </Pressable>
+          </FadeInUp>
+
+          <FadeInUp delay={160} style={styles.introFree}>
+            <Text style={styles.introFreeTitle}>自由模式（每局随机，不算关卡）</Text>
+            <View style={styles.introChips}>
+              {WS_PACKS.map((item) => (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`自由模式：${item.name}`}
+                  onPress={() => launch(item.id)}
+                  style={({ pressed }) => [styles.packChip, pressed && styles.pressed]}>
+                  <Text style={styles.packText}>{item.name}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </FadeInUp>
+        </ScrollView>
+      </View>
+    );
+  }
+
   return (
     <GestureHandlerRootView style={styles.page}>
       <AuroraBackdrop height={420} />
       <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="关闭游戏"
-          onPress={onClose}
+          accessibilityLabel="返回开始页"
+          onPress={() => setStarted(false)}
           hitSlop={6}
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-          <Ionicons name="close" size={22} color={Colors.light.text} />
+          <Ionicons name="chevron-back" size={22} color={Colors.light.text} />
         </Pressable>
         <Text style={[styles.title, DisplayText]}>分类接龙</Text>
         <Pressable
@@ -352,23 +404,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
         scrollEnabled={!dragging}
         showsVerticalScrollIndicator={false}>
-        <View style={[styles.packs, { width: boardWidth }]}>
-          {MODES.map((item) => {
-            const active = item.id === mode;
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityLabel={`模式：${item.name}`}
-                accessibilityState={{ selected: active }}
-                onPress={() => chooseMode(item.id)}
-                style={({ pressed }) => [styles.packChip, active && styles.packChipActive, pressed && styles.pressed]}>
-                <Text style={[styles.packText, active && styles.packTextActive]}>{item.name}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
         {mode === 'levels' ? (
           <View style={[styles.levelBar, { width: boardWidth }]}>
             <Pressable
@@ -394,7 +429,11 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
               <Ionicons name={level >= progress.unlocked ? 'lock-closed' : 'chevron-forward'} size={16} color={Colors.light.primary} />
             </Pressable>
           </View>
-        ) : null}
+        ) : (
+          <Text style={[styles.freeLabel, { width: boardWidth }]}>
+            {`自由模式 · ${WS_PACKS.find((item) => item.id === mode)?.name ?? ''} · 每局随机`}
+          </Text>
+        )}
 
         <View style={[styles.stats, { width: boardWidth }]}>
           <Stat label="步数" value={String(game.moves)} />
@@ -411,7 +450,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
               info={slot ? game.info[slot.cat] : null}
               width={topW}
               height={cardH}
-              glow={validTargets.has(`slot${index}`)}
               hinted={hintTarget === `slot${index}`}
               onPress={() => pressSlot(index)}
             />
@@ -457,7 +495,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
           style={[styles.tableau, { width: boardWidth, gap: GAP, height: columnHeight, zIndex: dragCol >= 0 ? 20 : 1 }]}>
           {game.columns.map((col, c) => {
             const empty = col.down.length === 0 && col.up.length === 0;
-            const glow = validTargets.has(`col${c}`);
             const hinted = hintTarget === `col${c}`;
             return (
               <View key={`col-${c}`} style={{ width: cardW, height: columnHeight, zIndex: dragCol === c ? 20 : 0 }}>
@@ -466,7 +503,7 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
                     accessibilityRole="button"
                     accessibilityLabel={`第${c + 1}列，空列`}
                     onPress={() => pressColumn(c)}
-                    style={[styles.placeholder, { width: cardW, height: cardH }, glow && styles.glow, hinted && styles.hint]}>
+                    style={[styles.placeholder, { width: cardW, height: cardH }, hinted && styles.hint]}>
                     <Text style={styles.placeholderText}>空列</Text>
                   </Pressable>
                 ) : null}
@@ -491,7 +528,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
                       top={col.down.length * downStep + j * upStep}
                       selected={inRun(selected, source)}
                       dragging={inRun(dragging, source)}
-                      glow={isTop && glow}
                       hinted={hintSource === sourceKey(source) || (isTop && hinted)}
                       shakeToken={shakeFor(sourceKey(source))}
                       dragX={dragX}
@@ -509,7 +545,7 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
         </View>
 
         <Text style={[styles.message, message ? styles.messageActive : null]}>
-          {message ?? (selected ? '点一下亮绿框的位置放过去，再点这张牌取消选中' : '按住拖到想放的位置；也可以先点一下选中，再点目标位置。')}
+          {message ?? (selected ? '已选中：点想放的位置，再点这张牌取消选中' : '按住拖到想放的位置；也可以先点一下选中，再点目标位置。')}
         </Text>
 
         <View style={styles.toolbar}>
@@ -593,7 +629,6 @@ type PlayingCardProps = {
   selected?: boolean;
   /** 这张牌正跟着手指走（拖动的那叠里） */
   dragging?: boolean;
-  glow?: boolean;
   hinted?: boolean;
   shakeToken: number;
   dragX: SharedValue<number>;
@@ -604,7 +639,7 @@ type PlayingCardProps = {
   onDragCancel: () => void;
 };
 
-function PlayingCard({ card, info, width, height, top, selected, dragging, glow, hinted, shakeToken, dragX, dragY, ...handlers }: PlayingCardProps) {
+function PlayingCard({ card, info, width, height, top, selected, dragging, hinted, shakeToken, dragX, dragY, ...handlers }: PlayingCardProps) {
   const x = useSharedValue(0);
   const lift = useSharedValue(0);
   // 手势只建一次，回调通过 ref 拿最新的，避免拖到一半手势被重建
@@ -671,7 +706,6 @@ function PlayingCard({ card, info, width, height, top, selected, dragging, glow,
             isCategory ? styles.categoryCard : styles.wordCard,
             selected && styles.selected,
             dragging && styles.draggingCard,
-            glow && styles.glow,
             hinted && styles.hint,
           ]}>
           {isCategory ? (
@@ -696,7 +730,6 @@ function SlotCell({
   info,
   width,
   height,
-  glow,
   hinted,
   onPress,
 }: {
@@ -704,7 +737,6 @@ function SlotCell({
   info: WSCategoryInfo | null;
   width: number;
   height: number;
-  glow: boolean;
   hinted: boolean;
   onPress: () => void;
 }) {
@@ -725,7 +757,7 @@ function SlotCell({
         accessibilityRole="button"
         accessibilityLabel="空的类别槽"
         onPress={onPress}
-        style={[styles.slotEmpty, { width, height }, glow && styles.glow, hinted && styles.hint]}>
+        style={[styles.slotEmpty, { width, height }, hinted && styles.hint]}>
         <Text style={styles.slotEmptyCrown}>👑</Text>
         <Text style={styles.placeholderText}>类别槽</Text>
       </Pressable>
@@ -737,7 +769,7 @@ function SlotCell({
       accessibilityRole="button"
       accessibilityLabel={`${info.name}，已收 ${slot.done} / ${info.total}`}
       onPress={onPress}
-      style={[styles.slotOpen, { width, height }, glow && styles.glow, hinted && styles.hint]}>
+      style={[styles.slotOpen, { width, height }, hinted && styles.hint]}>
       <Text style={styles.categoryLabel} numberOfLines={1}>{`${info.emoji}${info.name}`}</Text>
       <Animated.Text style={[styles.slotCount, popStyle]}>{`${slot.done}/${info.total}`}</Animated.Text>
       <View style={styles.progressTrack}>
@@ -800,16 +832,32 @@ const styles = StyleSheet.create({
   title: { color: Colors.light.text, fontSize: 22 },
   scroll: { flex: 1 },
   content: { alignItems: 'center' },
-  packs: { flexDirection: 'row', gap: 6, marginTop: 4, marginBottom: 12 },
+  freeLabel: { marginTop: 4, marginBottom: 12, color: Colors.light.textSecondary, fontSize: 13, textAlign: 'center' },
+  iconButtonSpacer: { width: 44, height: 44 },
+  introContent: { alignItems: 'center', paddingHorizontal: 20, gap: 18 },
+  introHero: { alignItems: 'center', gap: 6, marginTop: 8 },
+  introEmoji: { fontSize: 64 },
+  introTitle: { color: Colors.light.text, fontSize: 30 },
+  introSubtitle: { color: Colors.light.textSecondary, fontSize: 14, textAlign: 'center' },
+  introCard: { width: '100%', maxWidth: 400, alignItems: 'center', gap: 6, padding: 22, borderRadius: 28, backgroundColor: Colors.light.surface, boxShadow: Shadows.raised },
+  introCardLabel: { color: Colors.light.textSecondary, fontSize: 13 },
+  introLevel: { color: Colors.light.text, fontSize: 40 },
+  introCardSub: { color: Colors.light.textSecondary, fontSize: 13, marginBottom: 10 },
+  introButtonWrap: { width: '100%', borderRadius: 18, boxShadow: Shadows.glow },
+  introButton: { minHeight: 54, alignItems: 'center', justifyContent: 'center', borderRadius: 18 },
+  introButtonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '600' },
+  introSecondary: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
+  introSecondaryText: { color: Colors.light.primary, fontSize: 14, fontWeight: '600' },
+  introFree: { width: '100%', maxWidth: 400, gap: 10 },
+  introFreeTitle: { color: Colors.light.textSecondary, fontSize: 13, textAlign: 'center' },
+  introChips: { flexDirection: 'row', gap: 8 },
   levelBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   levelArrow: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(255, 255, 255, 0.85)', borderWidth: 1, borderColor: Colors.light.border },
   levelCenter: { alignItems: 'center', gap: 1 },
   levelTitle: { color: Colors.light.text, fontSize: 18 },
   levelSub: { color: Colors.light.textSecondary, fontSize: 12 },
-  packChip: { flex: 1, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17, backgroundColor: 'rgba(255, 255, 255, 0.7)', borderWidth: 1, borderColor: Colors.light.border },
-  packChipActive: { backgroundColor: Colors.light.primary, borderColor: Colors.light.primary },
+  packChip: { flex: 1, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 17, backgroundColor: 'rgba(255, 255, 255, 0.7)', borderWidth: 1, borderColor: Colors.light.border },
   packText: { color: Colors.light.textSecondary, fontSize: 13, fontWeight: '600' },
-  packTextActive: { color: '#FFFFFF' },
   stats: { flexDirection: 'row', gap: 8, marginBottom: 14 },
   stat: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: 9, borderRadius: 18, backgroundColor: 'rgba(255, 255, 255, 0.85)', borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.95)' },
   statValue: { color: Colors.light.text, fontSize: 18, fontWeight: '600' },
@@ -834,7 +882,6 @@ const styles = StyleSheet.create({
 
   draggingCard: { borderColor: Colors.light.primary, borderWidth: 2, boxShadow: '0 14px 28px rgba(30, 36, 32, 0.22)' },
   selected: { borderColor: Colors.light.primary, borderWidth: 2, boxShadow: '0 8px 18px rgba(46, 107, 79, 0.28)' },
-  glow: { borderColor: '#4FA57A', borderWidth: 2, borderStyle: 'solid', boxShadow: '0 0 0 3px rgba(79, 165, 122, 0.25)' },
   hint: { borderColor: Colors.light.warning, borderWidth: 2, borderStyle: 'solid', boxShadow: '0 0 0 3px rgba(229, 185, 103, 0.45)' },
 
   slotEmpty: { alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: GOLD, backgroundColor: 'rgba(255, 246, 223, 0.55)' },
