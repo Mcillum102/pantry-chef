@@ -4,6 +4,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppScreen, SectionHeader } from '@/components/app-screen';
 import { MemoryMatch } from '@/components/games/memory-match';
+import { WordSolitaire } from '@/components/games/word-solitaire';
 import { Bobbing } from '@/components/motion';
 import { Colors, DisplayText, Shadows } from '@/constants/theme';
 import { MINI_GAMES, type MiniGame } from '@/data/games';
@@ -11,6 +12,7 @@ import { MINI_GAMES, type MiniGame } from '@/data/games';
 /** 内置游戏组件：id 对应 MiniGame.screen */
 const GAME_SCREENS: Record<NonNullable<MiniGame['screen']>, (props: { onClose: () => void }) => React.JSX.Element> = {
   memory: MemoryMatch,
+  wordSolitaire: WordSolitaire,
 };
 
 export default function GamesScreen() {

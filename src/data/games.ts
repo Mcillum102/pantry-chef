@@ -8,7 +8,7 @@ export type MiniGame = {
   /** 游戏页面路由（单独成页的游戏用）。没有 href 也没有 screen 时卡片显示「即将上线」 */
   href?: Href;
   /** 内置游戏：在游戏页里全屏打开（见 src/app/games.tsx 的 GAME_SCREENS） */
-  screen?: 'memory';
+  screen?: 'memory' | 'wordSolitaire';
 };
 
 /**
@@ -22,5 +22,12 @@ export const MINI_GAMES: readonly MiniGame[] = [
     emoji: '🃏',
     description: '翻开两张一样的食材就配对成功，比比谁的步数更少。',
     screen: 'memory',
+  },
+  {
+    id: 'word-solitaire',
+    name: '分类接龙',
+    emoji: '👑',
+    description: '先放类别牌，再把同类的词一张张收进去。有厨房、常识和算式三种主题。',
+    screen: 'wordSolitaire',
   },
 ];
