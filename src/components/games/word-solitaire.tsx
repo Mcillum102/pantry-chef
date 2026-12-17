@@ -19,7 +19,6 @@ import { FadeInUp } from '@/components/motion';
 import { Colors, DisplayText, Shadows } from '@/constants/theme';
 import {
   applyMove,
-  autoTarget,
   betterWordSolitaireResult,
   canPlace,
   dealLevel,
@@ -155,32 +154,24 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
     return true;
   }
 
-  /** 点一下：已选中时把选中的牌放到这一列；没选中时自动找地方放 */
+  /**
+   * 点一下只负责选中，不会自动放：
+   * 没选中时选中这张；再点同一张取消；已选中时点别的列的牌，就是把选中的牌放到那一列（放不上就改选这张）。
+   */
   function pressCard(source: WSSource) {
     if (won || dragging) return;
-    if (selected) {
-      if (sourceKey(selected) === sourceKey(source)) {
-        setSelected(null);
-        return;
-      }
-      if (source.from === 'column' && !(selected.from === 'column' && selected.col === source.col)) {
-        tryMove(selected, { to: 'column', col: source.col });
-        return;
-      }
-      if (pickCards(game, source)) setSelected(source);
+    if (selected && sourceKey(selected) === sourceKey(source)) {
+      setSelected(null);
       return;
     }
-    const target = autoTarget(game, source);
-    if (target) {
-      tryMove(source, target);
-      return;
+    if (selected && source.from === 'column' && !(selected.from === 'column' && selected.col === source.col)) {
+      const result = applyMove(game, selected, { to: 'column', col: source.col });
+      if (result) {
+        commit(result.state, result.completed);
+        return;
+      }
     }
-    setShake((value) => ({ key: sourceKey(source), n: (value?.n ?? 0) + 1 }));
-    flash('这张暂时没地方放，可以按住拖到想放的位置');
-  }
-
-  function longPressCard(source: WSSource) {
-    if (won || !pickCards(game, source)) return;
+    if (!pickCards(game, source)) return;
     setSelected(source);
     setHint(null);
   }
@@ -441,7 +432,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
                 dragX={dragX}
                 dragY={dragY}
                 onPress={() => pressCard({ from: 'waste' })}
-                onLongPress={() => longPressCard({ from: 'waste' })}
                 onDragStart={() => startDrag({ from: 'waste' })}
                 onDragEnd={(x, y) => endDrag({ from: 'waste' }, x, y)}
                 onDragCancel={cancelDrag}
@@ -507,7 +497,6 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
                       dragX={dragX}
                       dragY={dragY}
                       onPress={() => pressCard(source)}
-                      onLongPress={() => longPressCard(source)}
                       onDragStart={() => startDrag(source)}
                       onDragEnd={(x, y) => endDrag(source, x, y)}
                       onDragCancel={cancelDrag}
@@ -520,7 +509,7 @@ export function WordSolitaire({ onClose }: { onClose: () => void }) {
         </View>
 
         <Text style={[styles.message, message ? styles.messageActive : null]}>
-          {message ?? (selected ? '拖到亮绿框的位置，或者点一下那里' : '按住拖到想放的位置；点一下会自动放。')}
+          {message ?? (selected ? '点一下亮绿框的位置放过去，再点这张牌取消选中' : '按住拖到想放的位置；也可以先点一下选中，再点目标位置。')}
         </Text>
 
         <View style={styles.toolbar}>
@@ -610,7 +599,6 @@ type PlayingCardProps = {
   dragX: SharedValue<number>;
   dragY: SharedValue<number>;
   onPress: () => void;
-  onLongPress: () => void;
   onDragStart: () => void;
   onDragEnd: (absoluteX: number, absoluteY: number) => void;
   onDragCancel: () => void;
@@ -636,18 +624,14 @@ function PlayingCard({ card, info, width, height, top, selected, dragging, glow,
         if (success) handlersRef.current.onDragEnd(event.absoluteX, event.absoluteY);
         else handlersRef.current.onDragCancel();
       });
-    const longPress = Gesture.LongPress()
-      .minDuration(300)
-      .runOnJS(true)
-      .onStart(() => handlersRef.current.onLongPress());
     const tap = Gesture.Tap()
       .maxDuration(350)
       .runOnJS(true)
       .onEnd((_event, success) => {
         if (success) handlersRef.current.onPress();
       });
-    // 长按选中后还能接着拖；拖动或长按一开始，点击就作废
-    return Gesture.Race(Gesture.Simultaneous(pan, longPress), tap);
+    // 拖动一开始，点击就作废
+    return Gesture.Race(pan, tap);
   }, [dragX, dragY]);
 
   useEffect(() => {

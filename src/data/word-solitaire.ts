@@ -427,28 +427,6 @@ export function drawCard(state: WSState): WSState {
   return next;
 }
 
-/** 点一下时自动找的去处：优先进槽，其次叠到同类别上，最后才是空列 */
-export function autoTarget(state: WSState, source: WSSource): WSTarget | null {
-  const cards = pickCards(state, source);
-  if (!cards) return null;
-  for (let slot = 0; slot < state.slots.length; slot += 1) {
-    if (canPlace(state, cards, { to: 'slot', slot })) return { to: 'slot', slot };
-  }
-  const fromCol = source.from === 'column' ? source.col : -1;
-  for (let col = 0; col < state.columns.length; col += 1) {
-    if (col === fromCol || isEmptyColumn(state.columns[col])) continue;
-    if (canPlace(state, cards, { to: 'column', col })) return { to: 'column', col };
-  }
-  // 空列只在有意义时自动用：整列翻开部分挪走能翻出暗牌，或者从弃牌堆停放一张类别牌
-  const worthEmpty =
-    source.from === 'column'
-      ? source.index === 0 && state.columns[source.col].down.length > 0
-      : cards[0].kind === 'category';
-  if (!worthEmpty) return null;
-  const empty = state.columns.findIndex((col, index) => index !== fromCol && isEmptyColumn(col));
-  return empty >= 0 ? { to: 'column', col: empty } : null;
-}
-
 export function isWordSolitaireWon(state: WSState) {
   return state.cleared === Object.keys(state.info).length;
 }

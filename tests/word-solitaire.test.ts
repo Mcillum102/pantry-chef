@@ -3,7 +3,6 @@ import test from 'node:test';
 
 import {
   applyMove,
-  autoTarget,
   dealWordSolitaire,
   drawCard,
   evaluateExpression,
@@ -176,15 +175,6 @@ test('drawing costs a move, recycling the waste is free', () => {
   assert.deepEqual(state.stock.map((card) => card.label), ['苹果', '香蕉']);
   assert.equal(state.waste.length, 0);
   assert.equal(state.moves, 2);
-});
-
-test('tap auto-target prefers slots over columns', () => {
-  const apple = word('fruit', '苹果');
-  const banana = word('fruit', '香蕉');
-  const state = board({ columns: [{ down: [], up: [apple] }, { down: [], up: [banana] }], slots: [{ cat: 'fruit', done: 0 }, null] });
-  assert.deepEqual(autoTarget(state, { from: 'column', col: 0, index: 0 }), { to: 'slot', slot: 0 });
-  const noSlot = { ...state, slots: [null, null] };
-  assert.deepEqual(autoTarget(noSlot, { from: 'column', col: 0, index: 0 }), { to: 'column', col: 1 });
 });
 
 test('following hints wins the game', () => {
