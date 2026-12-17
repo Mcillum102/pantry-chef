@@ -9,6 +9,9 @@ import {
   evaluateExpression,
   findHint,
   isWordSolitaireWon,
+  labelWidth,
+  dealLevel,
+  levelConfig,
   makeMathCategories,
   solveWordSolitaire,
   WORD_CATEGORIES,
@@ -53,7 +56,7 @@ test('word bank has no word in two categories', () => {
     }
     assert.ok(category.words.length >= WS_DEFAULT_CONFIG.maxWords, `${category.name} 词不够`);
     assert.ok(category.name.length <= 3, `${category.name} 名字太长，牌上放不下`);
-    assert.ok(category.words.every((w) => w.length <= 4), `${category.name} 有词太长`);
+    assert.ok(category.words.every((w) => labelWidth(w) <= 4), `${category.name} 有词太长`);
   }
 });
 
@@ -231,4 +234,15 @@ test('a column holds at most maxColumnCards cards', () => {
   });
   assert.equal(applyMove(state, { from: 'column', col: 1, index: 0 }, { to: 'column', col: 0 }), null, '4+3 超过 6 张');
   assert.ok(applyMove(state, { from: 'column', col: 1, index: 1 }, { to: 'column', col: 0 }), '4+2 正好 6 张');
+});
+
+test('levels get harder and every level is solvable', () => {
+  assert.ok(levelConfig(1).categories < levelConfig(20).categories);
+  assert.ok(levelConfig(1).slots > levelConfig(40).slots);
+  for (const level of [1, 2, 5, 9, 15, 24, 33, 45, 60]) {
+    const a = dealLevel(level);
+    const b = dealLevel(level);
+    assert.deepEqual(a, b, `第 ${level} 关每次发牌应该一样`);
+    assert.equal(solveWordSolitaire(a, 200000).status, 'solved', `第 ${level} 关`);
+  }
 });

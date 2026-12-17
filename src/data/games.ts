@@ -27,7 +27,7 @@ export const MINI_GAMES: readonly MiniGame[] = [
     id: 'word-solitaire',
     name: '分类接龙',
     emoji: '👑',
-    description: '先放类别牌，再把同类的词一张张收进去。有厨房、常识和算式三种主题。',
+    description: '先放类别牌，再把同类的词一张张拖进去。无限闯关，越往后越难。',
     screen: 'wordSolitaire',
   },
 ];
