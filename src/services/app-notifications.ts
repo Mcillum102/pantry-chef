@@ -58,7 +58,7 @@ export async function scheduleTestNotification(language: AppLanguage) {
   await Notifications.scheduleNotificationAsync({
     identifier: `reminder-test-${Date.now()}`,
     content: {
-      title: language === 'zh' ? '🔔 鲜食记提醒测试' : '🔔 Fresh Pantry reminder test',
+      title: language === 'zh' ? '🔔 LifeOS 提醒测试' : '🔔 LifeOS reminder test',
       body: language === 'zh' ? '提醒设置成功，之后会按照你选择的规则通知。' : 'Your reminders are ready and will follow your custom schedule.',
       data: { kind: 'reminder-test', url: '/profile' },
       sound: 'default',

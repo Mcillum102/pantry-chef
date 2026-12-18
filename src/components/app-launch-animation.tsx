@@ -126,7 +126,7 @@ export function AppLaunchAnimation() {
 
   return (
     <Animated.View
-      accessibilityLabel={text('鲜食记正在启动', 'Fresh Pantry is starting')}
+      accessibilityLabel={text('LifeOS 正在启动', 'LifeOS is starting')}
       accessibilityViewIsModal
       testID="app-launch-animation"
       style={[styles.backdrop, backdropStyle]}>
@@ -142,13 +142,13 @@ export function AppLaunchAnimation() {
           <Image
             accessibilityIgnoresInvertColors
             resizeMode="contain"
-            source={require('../../assets/images/logo-concept-v1.png')}
+            source={require('../../assets/images/logo-lifeos.png')}
             style={styles.logo}
           />
         </Animated.View>
 
         <Animated.View style={[styles.copy, copyStyle]}>
-          <Text style={styles.title}>{text('鲜食记', 'Fresh Pantry')}</Text>
+          <Text style={styles.title}>LifeOS</Text>
           <View style={styles.taglineRow}>
             <View style={styles.taglineLine} />
             <Text style={styles.tagline}>

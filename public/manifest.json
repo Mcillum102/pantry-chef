@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "鲜食记 · Fresh Pantry",
-  "short_name": "鲜食记",
-  "description": "家庭共享的库存、菜谱、饮食与保质期管理工具",
+  "name": "LifeOS",
+  "short_name": "LifeOS",
+  "description": "我们俩的生活小管家：库存、提醒、菜谱和小游戏",
   "lang": "zh-CN",
   "dir": "ltr",
   "start_url": "/",

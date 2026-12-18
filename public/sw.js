@@ -16,7 +16,7 @@ self.addEventListener('push', (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : '' };
   }
-  const title = data.title || '鲜食记';
+  const title = data.title || 'LifeOS';
   // iPhone 要求每条推送都显示出来，否则会收回推送权限
   event.waitUntil(
     self.registration.showNotification(title, {

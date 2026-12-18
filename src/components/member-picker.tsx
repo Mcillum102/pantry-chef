@@ -1,8 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AuroraBackdrop } from '@/components/aurora-backdrop';
-import { GradientSurface } from '@/components/gradient-surface';
 import { Bobbing, FadeInUp } from '@/components/motion';
 import { Colors, DisplayText, Radius, Shadows } from '@/constants/theme';
 import { useMember } from '@/context/member-context';
@@ -55,14 +54,18 @@ export function MemberPicker() {
   );
 }
 
-/** 选人页、口令页共用的品牌头部：浮动的叶子图标 + 文楷大标题 */
-export function BrandHeader({ title = '鲜食记', subtitle }: { title?: string; subtitle?: string }) {
+/** 选人页、口令页共用的品牌头部：浮动的 LifeOS 图标 + 大标题 */
+export function BrandHeader({ title = 'LifeOS', subtitle }: { title?: string; subtitle?: string }) {
   return (
     <FadeInUp style={styles.header}>
       <Bobbing amplitude={4} duration={3000}>
-        <GradientSurface style={styles.brandMark}>
-          <Text style={styles.brandEmoji}>🌿</Text>
-        </GradientSurface>
+        <View style={styles.brandMark}>
+          <Image
+            source={require('../../assets/images/app-icon.png')}
+            style={styles.brandIcon}
+            accessibilityIgnoresInvertColors
+          />
+        </View>
       </Bobbing>
       <Text style={[styles.title, DisplayText]}>{title}</Text>
       {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
@@ -79,10 +82,11 @@ const styles = StyleSheet.create({
     height: 76,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 26,
-    boxShadow: Shadows.glow,
+    overflow: 'hidden',
+    borderRadius: 22,
+    boxShadow: Shadows.raised,
   },
-  brandEmoji: { fontSize: 38 },
+  brandIcon: { width: 76, height: 76 },
   title: { marginTop: 8, color: Colors.light.text, fontSize: 46, lineHeight: 56, textAlign: 'center' },
   subtitle: { color: Colors.light.textSecondary, fontSize: 16, lineHeight: 22, textAlign: 'center' },
   choices: { width: '100%', maxWidth: 440, flexDirection: 'row', gap: 14 },

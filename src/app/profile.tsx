@@ -55,7 +55,7 @@ export default function ProfileScreen() {
       kitchen: kitchen.snapshot,
       health: health.snapshot,
     });
-    await Share.share({ message: payload, title: text('鲜食记数据备份', 'Fresh Pantry data backup') });
+    await Share.share({ message: payload, title: text('LifeOS 数据备份', 'LifeOS data backup') });
   }
 
   function importBackup() {
@@ -191,14 +191,14 @@ export default function ProfileScreen() {
         {backupStatus ? <Text style={styles.cloudStatus}>{backupStatus}</Text> : null}
       </View>
 
-      <Text style={styles.footer}>{text('鲜食记 · 我们俩的厨房', 'Fresh Pantry')}</Text>
+      <Text style={styles.footer}>{text('LifeOS · 我们俩的家', 'LifeOS')}</Text>
       <ScreenInfo />
 
       <Modal visible={isBackupOpen} transparent animationType="fade" onRequestClose={() => setIsBackupOpen(false)}>
         <View style={styles.cloudModalBackdrop}>
           <View style={styles.backupModalCard}>
             <Text style={styles.cloudModalTitle}>{text('恢复本地备份', 'Restore local backup')}</Text>
-            <Text style={styles.settingDetail}>{text('粘贴由鲜食记导出的完整 JSON。恢复会替换本机当前数据，但不会删除云端历史版本。', 'Paste a complete Fresh Pantry JSON export. This replaces local data but does not delete cloud history.')}</Text>
+            <Text style={styles.settingDetail}>{text('粘贴由 LifeOS（或以前的鲜食记）导出的完整 JSON。恢复会替换本机当前数据，但不会删除云端历史版本。', 'Paste a complete LifeOS (or Fresh Pantry) JSON export. This replaces local data but does not delete cloud history.')}</Text>
             <TextInput
               accessibilityLabel={text('备份内容', 'Backup content')}
               value={backupInput}
