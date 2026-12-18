@@ -111,6 +111,17 @@ test('different fruits stack instead of merging', () => {
   assert.ok(maxOverlap(game) < 1, `重叠 ${maxOverlap(game)}`);
 });
 
+test('a fruit landing on a slope rolls off and then stops', () => {
+  const game = createMergeGame();
+  spawnFruit(game, 4, 180, WORLD.height - FRUITS[4].radius);
+  const cherry = spawnFruit(game, 1, 200, 200);
+  run(game, 4);
+  assert.ok(cherry.x - 200 > 40, `应该滚开一段：x=${cherry.x.toFixed(0)}`);
+  assert.ok(cherry.x - 200 < 160, `不该滚太远：x=${cherry.x.toFixed(0)}`);
+  assert.ok(Math.abs(cherry.angle) > 1, '滚的时候会转');
+  assert.ok(Math.hypot(cherry.x - cherry.px, cherry.y - cherry.py) < 0.01, '最后会停下');
+});
+
 test('two watermelons disappear with a bonus', () => {
   const game = createMergeGame();
   spawnFruit(game, WATERMELON, 100, WORLD.height - 100);
@@ -137,7 +148,7 @@ test('a busy pile stays inside the box, settles and does not sink', () => {
   assert.ok(maxOverlap(game) < 3, `最大重叠 ${maxOverlap(game).toFixed(2)}`);
   if (!game.over) {
     const fastest = Math.max(...game.fruits.map((f) => Math.hypot(f.x - f.px, f.y - f.py)));
-    assert.ok(fastest < 0.3, `还在动：${fastest}`);
+    assert.ok(fastest < 0.05, `还在动：${fastest}`);
   }
   assert.ok(game.score > 0);
 });

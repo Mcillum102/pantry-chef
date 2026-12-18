@@ -4,7 +4,8 @@
  *
  * 坐标：世界宽 WORLD.width、高 WORLD.height，y 向下。界面按比例缩放。
  * 物理：Verlet 积分 + 位置修正（每帧分几个子步），水果之间按质量（≈面积）互相推开，
- *       碰墙碰地不反弹，地面有一点摩擦；滚动只算一个显示用的旋转角。
+ *       碰墙碰地不反弹；地面只有很小的滚动阻力，落在斜面上会滚开；水果之间有接触摩擦，堆得住。
+ *       滚动的旋转角只用来显示（按水平速度 / 半径算）。
  */
 
 export type FruitKind = { name: string; emoji: string; radius: number; color: string };
@@ -38,8 +39,15 @@ export const WORLD = {
 const GRAVITY = 1700;
 const SUBSTEPS = 8;
 const STEP = 1 / 60;
-const DAMPING = 0.996;
-const FLOOR_FRICTION = 0.04;
+/** 空气阻尼：每个子步速度乘以它。越接近 1 滚得越久 */
+const DAMPING = 0.9992;
+/** 地面滚动阻力：在地上时每个子步水平速度减掉这个比例 */
+const ROLL_RESIST = 0.01;
+/** 水果之间的接触摩擦：每个子步抵消这个比例的相对切向速度，让堆能立住、不会像滚珠一样一直滑 */
+const CONTACT_FRICTION = 0.05;
+/** 慢到这个速度（世界单位/子步）以下就额外刹车，防止堆起来以后一直轻微抖动 */
+const REST_SPEED = 0.012;
+const REST_BRAKE = 0.75;
 /** 刚掉下的水果在这段时间内不算越线 */
 const SETTLE_GRACE = 1.2;
 /** 越线超过这么久就结束 */
@@ -200,6 +208,10 @@ function integrate(game: MergeGame, h: number) {
 
     let vx = (f.x - f.px) * DAMPING;
     let vy = (f.y - f.py) * DAMPING;
+    if (vx * vx + vy * vy < REST_SPEED * REST_SPEED) {
+      vx *= REST_BRAKE;
+      vy *= REST_BRAKE;
+    }
     // 限速，防止穿透
     const limit = f.r * 0.45;
     const speed = Math.hypot(vx, vy);
@@ -248,6 +260,19 @@ function collide(game: MergeGame, events: MergeEvent[]) {
       a.y -= ny * pushA;
       b.x += nx * pushB;
       b.y += ny * pushB;
+
+      // 接触摩擦：减掉一部分相对的切向速度（通过改上一帧位置来改速度）
+      const rvx = b.x - b.px - (a.x - a.px);
+      const rvy = b.y - b.py - (a.y - a.py);
+      const vn = rvx * nx + rvy * ny;
+      const tx = (rvx - vn * nx) * CONTACT_FRICTION;
+      const ty = (rvy - vn * ny) * CONTACT_FRICTION;
+      const shareA = mb / (ma + mb);
+      const shareB = ma / (ma + mb);
+      a.px -= tx * shareA;
+      a.py -= ty * shareA;
+      b.px += tx * shareB;
+      b.py += ty * shareB;
     }
   }
 
@@ -256,7 +281,7 @@ function collide(game: MergeGame, events: MergeEvent[]) {
     else if (f.x > WORLD.width - f.r) f.x = WORLD.width - f.r;
     if (f.y > WORLD.height - f.r) {
       f.y = WORLD.height - f.r;
-      f.px += (f.x - f.px) * FLOOR_FRICTION;
+      f.px += (f.x - f.px) * ROLL_RESIST;
     }
   }
 
