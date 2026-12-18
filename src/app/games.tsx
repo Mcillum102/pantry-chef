@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AppScreen, SectionHeader } from '@/components/app-screen';
+import { FruitMerge } from '@/components/games/fruit-merge';
 import { MemoryMatch } from '@/components/games/memory-match';
 import { WordSolitaire } from '@/components/games/word-solitaire';
 import { Bobbing } from '@/components/motion';
@@ -13,6 +14,7 @@ import { MINI_GAMES, type MiniGame } from '@/data/games';
 const GAME_SCREENS: Record<NonNullable<MiniGame['screen']>, (props: { onClose: () => void }) => React.JSX.Element> = {
   memory: MemoryMatch,
   wordSolitaire: WordSolitaire,
+  fruitMerge: FruitMerge,
 };
 
 export default function GamesScreen() {
