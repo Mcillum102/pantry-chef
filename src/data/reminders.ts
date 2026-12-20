@@ -265,6 +265,13 @@ export function dayLabel(dateKey: string, today: string) {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAY_NAMES[date.getDay()]}`;
 }
 
+/** 完整日期：「12月20日 周日」；不是今年的加上年份 */
+export function fullDateLabel(dateKey: string, currentYear = new Date().getFullYear()) {
+  const date = fromDateKey(dateKey);
+  const base = `${date.getMonth() + 1}月${date.getDate()}日 ${WEEKDAY_NAMES[date.getDay()]}`;
+  return date.getFullYear() === currentYear ? base : `${date.getFullYear()}年${base}`;
+}
+
 /** 「3 分钟前」这类相对时间，用于「催一下」消息 */
 export function timeAgo(iso: string, now = Date.now()) {
   const minutes = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
@@ -284,6 +291,17 @@ export function recentMessages<T extends { createdAt: string }>(messages: readon
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limit)
     .reverse();
+}
+
+/**
+ * 聊天框里第 index 条消息下面要不要显示时间：
+ * 一串连续的消息只在最后一条下面显示（换人说话、或者隔了超过 10 分钟算新的一串）。
+ */
+export function showMessageMeta<T extends { createdAt: string; fromMember: string }>(messages: readonly T[], index: number, gapMinutes = 10) {
+  const next = messages[index + 1];
+  if (!next) return true;
+  if (next.fromMember !== messages[index].fromMember) return true;
+  return new Date(next.createdAt).getTime() - new Date(messages[index].createdAt).getTime() > gapMinutes * 60_000;
 }
 
 export function isSubtaskDone(checks: readonly SubtaskCheck[], reminderId: string, subtaskId: string, dateKey: string) {

@@ -62,8 +62,9 @@ body,
   padding-left: max(14px, env(safe-area-inset-left, 0px));
 }
 
-/* 手指点按后不显示浏览器默认的蓝色焦点框；只有用键盘切换焦点时才显示（无障碍需要） */
-#root :focus:not(:focus-visible) {
+/* 手指点按后不显示浏览器默认的蓝色焦点框；只有用键盘切换焦点时才显示（无障碍需要）。
+   弹窗（Modal）渲染在 #root 外面，所以这里不限定 #root */
+:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -72,9 +73,9 @@ body,
   outline-offset: 2px;
 }
 
-/* 输入框本身有圆角边框和光标，不再额外画浏览器默认的方形焦点框 */
-#root input:focus,
-#root textarea:focus {
+/* 输入框本身有圆角边框和光标，不再额外画浏览器默认的方形焦点框（包括弹窗里的） */
+input:focus,
+textarea:focus {
   outline: none;
 }
 

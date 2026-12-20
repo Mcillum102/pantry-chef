@@ -174,3 +174,16 @@ test('old cached reminders keep their previous push behaviour', () => {
   );
   assert.equal(withScheduleDefaults({ dueTime: '18:00', kind: 'event', remindBefore: null }).remindBefore, null);
 });
+
+test('chat shows a timestamp only at the end of each run of messages', async () => {
+  const { showMessageMeta } = await import('../src/data/reminders.ts');
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 20, 10, minute)).toISOString();
+  const messages = [
+    { fromMember: 'a', createdAt: at(0) },
+    { fromMember: 'a', createdAt: at(1) },
+    { fromMember: 'b', createdAt: at(2) },
+    { fromMember: 'b', createdAt: at(30) },
+    { fromMember: 'b', createdAt: at(31) },
+  ];
+  assert.deepEqual(messages.map((_, i) => showMessageMeta(messages, i)), [false, true, true, false, true]);
+});
