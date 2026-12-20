@@ -13,6 +13,7 @@ import { KitchenProvider } from '@/context/kitchen-context';
 import { LanguageProvider } from '@/context/language-context';
 import { MemberProvider } from '@/context/member-context';
 import { HealthProvider } from '@/context/health-context';
+import { LedgerProvider } from '@/context/ledger-context';
 import { TasksProvider } from '@/context/tasks-context';
 
 void SplashScreen.preventAutoHideAsync();
@@ -28,12 +29,14 @@ export default function RootLayout() {
                 <MemberProvider>
                 <CloudSyncProvider>
                 <TasksProvider>
+                <LedgerProvider>
                 <CookingSessionProvider>
                     <ViewportGuard />
                     <CookingNotificationRouter />
                     <AppAccessGate />
                     <AppLaunchAnimation />
                 </CookingSessionProvider>
+                </LedgerProvider>
                 </TasksProvider>
                 </CloudSyncProvider>
                 </MemberProvider>

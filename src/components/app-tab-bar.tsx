@@ -58,6 +58,7 @@ export const SCROLLABLE_TABS: readonly AppTabConfig[] = [
   { name: 'index', href: '/', label: '提醒', icon: 'bell-outline', selectedIcon: 'bell' },
   { name: 'inventory', href: '/inventory', label: '库存', icon: 'fridge-outline', selectedIcon: 'fridge' },
   { name: 'recipes', href: '/recipes', label: '菜谱', icon: 'book-open-outline', selectedIcon: 'book-open-variant' },
+  { name: 'ledger', href: '/ledger' as Href, label: '记账', icon: 'wallet-outline', selectedIcon: 'wallet' },
   { name: 'games', href: '/games' as Href, label: '游戏', icon: 'gamepad-variant-outline', selectedIcon: 'gamepad-variant' },
 ];
 
