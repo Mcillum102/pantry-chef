@@ -4,7 +4,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppScreen, SectionHeader } from '@/components/app-screen';
+import { GradientSurface } from '@/components/gradient-surface';
 import { AiSheet } from '@/components/ledger/ai-sheet';
+import { CategoryDonut, ChartCard, DailyBars } from '@/components/ledger/charts';
 import { blankDraft, draftFromEntry, EntryEditor, type EntryDraft } from '@/components/ledger/entry-editor';
 import { SettingsSheet } from '@/components/ledger/settings-sheet';
 import { SplitCalculator } from '@/components/ledger/split-calculator';
@@ -12,6 +14,7 @@ import { Colors, DisplayText, HeaderButton, Shadows } from '@/constants/theme';
 import { KITCHEN_MEMBERS } from '@/constants/members';
 import { useLedger, type EntryInput } from '@/context/ledger-context';
 import {
+  dailyTotals,
   formatMoney,
   formatOriginal,
   groupByDay,
@@ -54,6 +57,7 @@ export default function LedgerScreen() {
   const monthEntries = useMemo(() => entries.filter((e) => monthOf(e.date) === month), [entries, month]);
   const groups = useMemo(() => groupByDay(monthEntries), [monthEntries]);
   const summary = useMemo(() => summarize(monthEntries, settings), [monthEntries, settings]);
+  const daily = useMemo(() => dailyTotals(entries, month, settings), [entries, month, settings]);
   const picked = useMemo(() => monthEntries.filter((e) => selected.has(e.id)), [monthEntries, selected]);
   const pickedSummary = useMemo(() => summarize(picked, settings), [picked, settings]);
   const hasSamples = entries.some((e) => e.sample);
@@ -126,7 +130,7 @@ export default function LedgerScreen() {
       <AppScreen
         eyebrow="收支"
         title="记账"
-        subtitle="两个人的账放在一起：多币种、AA 结算、一句话就能记。"
+        subtitle="两个人的账放一起，AA 自动结算。"
         bottomSpace={selecting ? 150 : 0}
         action={(
           <View style={styles.headerActions}>
@@ -159,43 +163,48 @@ export default function LedgerScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryLabel}>支出</Text>
-              <Text style={[styles.summaryValue, DisplayText]}>{formatMoney(summary.out, base)}</Text>
+        <GradientSurface style={styles.heroCard}>
+          <View style={styles.heroCopy}>
+            <Text style={styles.heroEyebrow}>{monthLabel(month)}概览</Text>
+            <Text style={[styles.heroTitle, DisplayText]}>
+              {settings.budget > 0
+                ? (budgetPercent > 1 ? `超出预算 ${formatMoney(summary.out - settings.budget, base)}` : `预算还剩 ${formatMoney(settings.budget - summary.out, base)}`)
+                : monthEntries.length > 0 ? `这个月记了 ${monthEntries.length} 笔` : '这个月还没有账'}
+            </Text>
+            {settings.budget > 0 ? (
+              <View style={styles.heroTrack}>
+                <View style={[styles.heroFill, { width: `${Math.min(100, Math.round(budgetPercent * 100))}%` }]} />
+              </View>
+            ) : null}
+          </View>
+          <View style={styles.heroStats}>
+            <View style={styles.heroStat}>
+              <Text style={styles.heroNumber} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(summary.out, base)}</Text>
+              <Text style={styles.heroLabel}>支出</Text>
             </View>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryLabel}>收入</Text>
-              <Text style={[styles.summaryValue, DisplayText, styles.incomeText]}>{formatMoney(summary.in, base)}</Text>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroStat}>
+              <Text style={styles.heroNumber} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(summary.in, base)}</Text>
+              <Text style={styles.heroLabel}>收入</Text>
             </View>
-            <View style={styles.summaryCell}>
-              <Text style={styles.summaryLabel}>结余</Text>
-              <Text style={[styles.summaryValue, DisplayText, summary.net < 0 && styles.negativeText]}>{formatMoney(summary.net, base, { sign: true })}</Text>
+            <View style={styles.heroDivider} />
+            <View style={styles.heroStat}>
+              <Text style={styles.heroNumber} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(summary.net, base, { sign: true })}</Text>
+              <Text style={styles.heroLabel}>结余</Text>
             </View>
           </View>
-          {settings.budget > 0 ? (
-            <View style={styles.budget}>
-              <View style={styles.budgetTrack}>
-                <View style={[styles.budgetFill, budgetPercent > 1 && styles.budgetOver, { width: `${Math.min(100, Math.round(budgetPercent * 100))}%` }]} />
-              </View>
-              <Text style={styles.hint}>
-                预算 {formatMoney(settings.budget, base)}，{budgetPercent > 1 ? `超了 ${formatMoney(summary.out - settings.budget, base)}` : `还剩 ${formatMoney(settings.budget - summary.out, base)}`}
-              </Text>
-            </View>
-          ) : null}
-          {summary.byCategory.length > 0 ? (
-            <View style={styles.categories}>
-              {summary.byCategory.slice(0, 5).map(([name, value]) => (
-                <View key={name} style={styles.categoryRow}>
-                  <Text style={styles.categoryName}>{name}</Text>
-                  <View style={styles.categoryTrack}><View style={[styles.categoryFill, { width: `${Math.max(4, Math.round((value / (summary.byCategory[0][1] || 1)) * 100))}%` }]} /></View>
-                  <Text style={styles.categoryValue}>{formatMoney(value, base)}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-        </View>
+        </GradientSurface>
+
+        {summary.out > 0 ? (
+          <ChartCard title="花在哪了">
+            <CategoryDonut byCategory={summary.byCategory} total={summary.out} currency={base} />
+          </ChartCard>
+        ) : null}
+        {summary.out > 0 ? (
+          <ChartCard title="每天花多少">
+            <DailyBars totals={daily} month={month} todayDay={monthOf(today) === month ? Number(today.slice(8, 10)) : null} currency={base} />
+          </ChartCard>
+        ) : null}
 
         {summary.shared > 0 ? (
           <View style={styles.settleCard}>
@@ -378,24 +387,20 @@ const styles = StyleSheet.create({
   monthBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16 },
   monthButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: Colors.light.surface },
   monthText: { minWidth: 120, textAlign: 'center', color: Colors.light.text, fontSize: 20 },
-  summaryCard: { gap: 14, padding: 16, borderRadius: 24, backgroundColor: Colors.light.surface, boxShadow: Shadows.card },
-  summaryRow: { flexDirection: 'row', gap: 8 },
-  summaryCell: { flex: 1, minWidth: 0, gap: 4 },
-  summaryLabel: { color: Colors.light.textSecondary, fontSize: 13 },
-  summaryValue: { color: Colors.light.text, fontSize: 18 },
+  heroCard: { gap: 20, padding: 20, borderRadius: 30, boxShadow: Shadows.glow },
+  heroCopy: { gap: 6 },
+  heroEyebrow: { color: '#CDE5D6', fontSize: 12, fontWeight: '600', letterSpacing: 0.6 },
+  heroTitle: { color: '#FFFFFF', fontSize: 26, lineHeight: 34 },
+  heroTrack: { height: 8, marginTop: 6, borderRadius: 4, backgroundColor: '#FFFFFF33', overflow: 'hidden' },
+  heroFill: { height: 8, borderRadius: 4, backgroundColor: '#FFFFFF' },
+  heroStats: { flexDirection: 'row', alignItems: 'center' },
+  heroStat: { flex: 1, minWidth: 0, gap: 2 },
+  heroDivider: { width: 1, height: 34, marginHorizontal: 12, backgroundColor: '#FFFFFF33' },
+  heroNumber: { color: '#FFFFFF', fontSize: 20, fontWeight: '600' },
+  heroLabel: { color: '#D6E9DD', fontSize: 12, fontWeight: '500' },
   incomeText: { color: Colors.light.primary },
   negativeText: { color: Colors.light.danger },
   hint: { color: Colors.light.textSecondary, fontSize: 13, lineHeight: 18 },
-  budget: { gap: 6 },
-  budgetTrack: { height: 8, borderRadius: 4, backgroundColor: Colors.light.backgroundElement, overflow: 'hidden' },
-  budgetFill: { height: 8, borderRadius: 4, backgroundColor: Colors.light.primary },
-  budgetOver: { backgroundColor: Colors.light.danger },
-  categories: { gap: 8 },
-  categoryRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  categoryName: { width: 64, color: Colors.light.text, fontSize: 14 },
-  categoryTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: Colors.light.backgroundElement, overflow: 'hidden' },
-  categoryFill: { height: 6, borderRadius: 3, backgroundColor: '#7FB89A' },
-  categoryValue: { minWidth: 84, textAlign: 'right', color: Colors.light.textSecondary, fontSize: 13 },
   settleCard: { gap: 6, padding: 16, borderRadius: 20, backgroundColor: Colors.light.primarySoft },
   settleTitle: { color: Colors.light.primary, fontSize: 13, fontWeight: '700' },
   settleResult: { color: Colors.light.text, fontSize: 17, fontWeight: '600' },

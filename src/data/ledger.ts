@@ -458,3 +458,42 @@ export function cleanAiEntries(
   }
   return out;
 }
+
+/* ---------- 统计图用的数据 ---------- */
+
+/** 某个月每天的支出合计（折合结算币种）；下标 0 是 1 号 */
+export function dailyTotals(
+  entries: readonly LedgerEntry[],
+  month: string,
+  settings: Pick<LedgerSettings, 'base' | 'rates'>,
+) {
+  const [y, m] = month.split('-').map(Number);
+  const days = new Date(y, m, 0).getDate();
+  const totals = Array.from({ length: days }, () => 0);
+  for (const e of entries) {
+    if (e.type !== 'out' || monthOf(e.date) !== month) continue;
+    const day = Number(e.date.slice(8, 10));
+    if (day >= 1 && day <= days) totals[day - 1] += inBase(e, settings);
+  }
+  return totals;
+}
+
+/** 分类占比：前 limit 个单独列出，其余合并成「其他」；占比取整后保证加起来是 100 */
+export function categoryShares(byCategory: readonly [string, number][], limit = 6) {
+  const total = byCategory.reduce((sum, [, v]) => sum + v, 0);
+  if (!(total > 0)) return [];
+  const head = byCategory.slice(0, limit);
+  const rest = byCategory.slice(limit).reduce((sum, [, v]) => sum + v, 0);
+  const merged: [string, number][] = head.map(([n, v]) => [n, v]);
+  if (rest > 0) {
+    const other = merged.find(([n]) => n === '其他');
+    if (other) other[1] += rest;
+    else merged.push(['其他', rest]);
+  }
+  const items = merged.map(([name, value]) => ({ name, value, fraction: value / total, percent: Math.floor((value / total) * 100) }));
+  // 最大余数法补齐到 100
+  let left = 100 - items.reduce((sum, i) => sum + i.percent, 0);
+  const order = items.map((i, idx) => [i.fraction * 100 - i.percent, idx] as const).sort((a, b) => b[0] - a[0]);
+  for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left -= 1) items[order[k][1]].percent += 1;
+  return items;
+}

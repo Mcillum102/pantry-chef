@@ -155,3 +155,23 @@ test('AI entries are validated, clamped and never trusted', () => {
   assert.equal(cleanAiEntries('nope', ctx).length, 0);
   assert.equal(cleanAiEntries({ entries: 5 }, ctx).length, 0);
 });
+
+test('统计图数据：每天支出与分类占比', async () => {
+  const { dailyTotals, categoryShares } = await import('../src/data/ledger.ts');
+  const settings = { base: 'CAD', rates: { CAD: 1, USD: 1.5 } };
+  const mk = (date: string, amount: number, currency = 'CAD', type: 'out' | 'in' = 'out') => ({
+    id: date + amount, type, amount, currency, category: '餐饮', note: '', date, by: 'a' as const, split: false, ratio: null,
+    createdAt: '2026-01-01T00:00:00Z', sample: false, ai: false,
+  });
+  const totals = dailyTotals([mk('2026-02-01', 10), mk('2026-02-01', 10, 'USD'), mk('2026-02-28', 5), mk('2026-02-14', 99, 'CAD', 'in'), mk('2026-03-01', 7)], '2026-02', settings);
+  assert.equal(totals.length, 28);
+  assert.equal(totals[0], 25);
+  assert.equal(totals[27], 5);
+  assert.equal(totals[13], 0);
+  const shares = categoryShares([['a', 1], ['b', 1], ['c', 1], ['d', 1], ['e', 1], ['f', 1], ['g', 1], ['其他', 1]], 3);
+  assert.equal(shares.length, 4);
+  assert.equal(shares.reduce((s, i) => s + i.percent, 0), 100);
+  assert.equal(shares[3].name, '其他');
+  assert.equal(shares[3].value, 5);
+  assert.deepEqual(categoryShares([]), []);
+});
