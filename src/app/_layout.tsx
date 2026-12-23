@@ -1,8 +1,6 @@
 import { DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { AppLaunchAnimation } from '@/components/app-launch-animation';
 import { AppErrorBoundary } from '@/components/app-error-boundary';
 import { AppAccessGate } from '@/components/app-access-gate';
 import { CookingNotificationRouter } from '@/components/cooking-notification-router';
@@ -15,8 +13,6 @@ import { MemberProvider } from '@/context/member-context';
 import { HealthProvider } from '@/context/health-context';
 import { LedgerProvider } from '@/context/ledger-context';
 import { TasksProvider } from '@/context/tasks-context';
-
-void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   return (
@@ -34,7 +30,6 @@ export default function RootLayout() {
                     <ViewportGuard />
                     <CookingNotificationRouter />
                     <AppAccessGate />
-                    <AppLaunchAnimation />
                 </CookingSessionProvider>
                 </LedgerProvider>
                 </TasksProvider>

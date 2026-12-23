@@ -9,6 +9,7 @@ import { AiSheet } from '@/components/ledger/ai-sheet';
 import { BillCalculator } from '@/components/ledger/bill-calculator';
 import { CategoryDonut, ChartCard, DailyBars, MonthBars } from '@/components/ledger/charts';
 import { blankDraft, draftFromEntry, EntryEditor, type EntryDraft } from '@/components/ledger/entry-editor';
+import { categoryEmoji, LedgerCelebration, type LedgerCelebrationData } from '@/components/ledger/ledger-celebration';
 import { RecurringSheet } from '@/components/ledger/recurring-sheet';
 import { SearchSheet } from '@/components/ledger/search-sheet';
 import { SettingsSheet } from '@/components/ledger/settings-sheet';
@@ -106,6 +107,12 @@ export default function LedgerScreen() {
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [celebration, setCelebration] = useState<LedgerCelebrationData | null>(null);
+  const closeCelebration = useCallback(() => setCelebration(null), []);
+  /** 记完新账：等弹窗收起再放小动画 */
+  const celebrate = useCallback((data: LedgerCelebrationData) => {
+    setTimeout(() => setCelebration(data), 260);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -178,6 +185,9 @@ export default function LedgerScreen() {
 
   async function saveFromEditor(input: EntryInput, newCategory: boolean) {
     await ledger.saveEntry(input);
+    if (!input.id) {
+      celebrate({ type: input.type, amount: formatMoney(input.amount, input.currency), title: input.note || input.category, emoji: categoryEmoji(input.category) });
+    }
     if (newCategory) {
       const list = settings.customCategories[input.type === 'in' ? 'in' : 'out'];
       if (!list.includes(input.category)) {
@@ -598,7 +608,8 @@ export default function LedgerScreen() {
           onSave={async (input) => {
             await ledger.saveEntry(input);
             setSettle(null);
-            setToast({ text: '已记下结清' });
+            if (!input.id) celebrate({ type: 'settle', amount: formatMoney(input.amount, input.currency), title: '结清', emoji: '🤝' });
+            else setToast({ text: '已保存' });
           }}
           onDelete={async (id) => {
             await ledger.deleteEntries([id]);
@@ -656,6 +667,14 @@ export default function LedgerScreen() {
         onAdd={async (list, newCategories) => {
           await ledger.addEntries(list, { newCategories });
           if (list[0]) setMonth(monthOf(list[0].date));
+          if (list.length > 0) {
+            const first = list[0];
+            const allIncome = list.every((e) => e.type === 'in');
+            const total = list.reduce((sum, e) => sum + inBase(e, settings), 0);
+            celebrate(list.length === 1
+              ? { type: first.type, amount: formatMoney(first.amount, first.currency), title: first.note || first.category, emoji: categoryEmoji(first.category) }
+              : { type: allIncome ? 'in' : 'out', amount: formatMoney(total, base), title: `${list.length} 笔`, emoji: '🧾' });
+          }
         }}
         onAddInventory={(items) => {
           items.forEach((item) => addInventoryItem({
@@ -672,6 +691,7 @@ export default function LedgerScreen() {
           setToast({ text: `已把 ${items.length} 样加进库存` });
         }}
       />
+      {celebration ? <LedgerCelebration data={celebration} onComplete={closeCelebration} /> : null}
       {toast ? (
         <View style={[styles.toast, { bottom: Math.max(insets.bottom, 8) + 84 }]}>
           <Text style={styles.toastText} numberOfLines={2}>{toast.text}</Text>
