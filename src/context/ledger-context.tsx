@@ -4,16 +4,20 @@ import { useCloudSync } from '@/context/cloud-sync-context';
 import { useMember } from '@/context/member-context';
 import {
   BLANK_SETTINGS,
+  dueRecurring,
   normalizeSettings,
   type LedgerEntry,
   type LedgerSettings,
   type MemberId,
 } from '@/data/ledger';
+import { toDateKey } from '@/data/reminders';
 import { useAppResume, useForegroundInterval } from '@/hooks/use-app-resume';
 import { usePersistentState } from '@/hooks/use-persistent-state';
 import {
   deleteEntryRows,
   fetchLedger,
+  ledgerExtrasReady,
+  LedgerExtrasNotInstalledError,
   LedgerNotInstalledError,
   saveEntryRows,
   saveSettingsRow,
@@ -29,10 +33,14 @@ export type LedgerStatus = 'local' | 'loading' | 'ready' | 'needs-setup' | 'erro
 
 type Snapshot = { entries: LedgerEntry[]; settings: LedgerSettings };
 
-export type EntryInput = Omit<LedgerEntry, 'id' | 'createdAt' | 'sample' | 'ai'> & { id?: string; ai?: boolean };
+/** 新记一笔时要填的；记账人自动是当前这台手机的人 */
+export type EntryInput = Omit<LedgerEntry, 'id' | 'createdAt' | 'sample' | 'ai' | 'createdBy' | 'tags' | 'pending' | 'auto'>
+  & { id?: string; ai?: boolean; tags?: string[]; pending?: boolean };
 
 type LedgerContextValue = Snapshot & {
   status: LedgerStatus;
+  /** 记账增强的 migration 已执行（标签、待报销、结清、固定开销、模板、分类预算能存到云端） */
+  extrasReady: boolean;
   me: MemberId;
   saveEntry: (input: EntryInput) => Promise<void>;
   /** 一次记多笔（智能记账、示例数据）；可以顺便新增分类 */
@@ -64,6 +72,7 @@ export function LedgerProvider({ children }: PropsWithChildren) {
   const [storedCache, setCache] = usePersistentState<Snapshot>('ledger-cache-v1', EMPTY);
   const cache = useMemo(() => normalizeSnapshot(storedCache), [storedCache]);
   const [status, setStatus] = useState<LedgerStatus>(configured ? 'loading' : 'local');
+  const [extrasReady, setExtrasReady] = useState(true);
   const [nonce, setNonce] = useState(0);
   const cloud = configured && Boolean(householdId);
   const cacheRef = useRef(cache);
@@ -75,6 +84,7 @@ export function LedgerProvider({ children }: PropsWithChildren) {
     if (!cloud || !householdId) return;
     try {
       const data = await fetchLedger(householdId);
+      setExtrasReady(ledgerExtrasReady());
       const signature = JSON.stringify(data);
       if (signature !== lastFetchedRef.current) {
         lastFetchedRef.current = signature;
@@ -121,6 +131,7 @@ export function LedgerProvider({ children }: PropsWithChildren) {
     } catch (error) {
       setCache(before);
       if (error instanceof LedgerNotInstalledError) setStatus('needs-setup');
+      if (error instanceof LedgerExtrasNotInstalledError) setExtrasReady(false);
       throw error;
     }
   }, [cloud, setCache]);
@@ -133,6 +144,11 @@ export function LedgerProvider({ children }: PropsWithChildren) {
       ai: input.ai ?? existing?.ai ?? false,
       sample: existing?.sample ?? false,
       createdAt: existing?.createdAt ?? new Date().toISOString(),
+      // 记账人：新记的就是当前这个人；编辑别人记的不改
+      createdBy: existing ? existing.createdBy : me,
+      tags: input.tags ?? existing?.tags ?? [],
+      pending: input.pending ?? existing?.pending ?? false,
+      auto: existing?.auto ?? false,
     };
     await mutate(
       (current) => ({
@@ -141,7 +157,7 @@ export function LedgerProvider({ children }: PropsWithChildren) {
       }),
       householdId ? () => saveEntryRows(householdId, [entry]) : undefined
     );
-  }, [householdId, mutate]);
+  }, [householdId, me, mutate]);
 
   const addEntries = useCallback<LedgerContextValue['addEntries']>(async (inputs, opts) => {
     if (inputs.length === 0 && !opts?.newCategories) return;
@@ -152,6 +168,10 @@ export function LedgerProvider({ children }: PropsWithChildren) {
       ai: input.ai ?? false,
       sample: Boolean(opts?.sample),
       createdAt: new Date(t + i).toISOString(),
+      createdBy: opts?.sample ? null : me,
+      tags: input.tags ?? [],
+      pending: input.pending ?? false,
+      auto: false,
     }));
     const extra = opts?.newCategories;
     const merged = extra
@@ -172,7 +192,7 @@ export function LedgerProvider({ children }: PropsWithChildren) {
         }
         : undefined
     );
-  }, [householdId, mutate]);
+  }, [householdId, me, mutate]);
 
   const deleteEntries = useCallback(async (ids: string[]) => {
     await mutate(
@@ -195,9 +215,56 @@ export function LedgerProvider({ children }: PropsWithChildren) {
     await deleteEntries(ids);
   }, [deleteEntries]);
 
+  // 固定开销：打开 App / 拉到最新数据后，把到期还没记的补上。
+  // 两台手机可能同时补记：每笔的 id 由「固定开销 id + 月份」算出来，数据库里重复的会被忽略。
+  const generatingRef = useRef(false);
+  const failedRef = useRef('');
+  const canGenerate = (status === 'ready' && extrasReady) || status === 'local';
+  useEffect(() => {
+    if (!canGenerate || generatingRef.current) return;
+    const today = toDateKey(new Date());
+    const due = dueRecurring(cache.settings.recurring, today);
+    if (due.length === 0) return;
+    const key = due.map((d) => d.id).join(',');
+    if (failedRef.current === key) return; // 上次没成功（比如离线），等下次拉取后再试
+    generatingRef.current = true;
+    const existingIds = new Set(cache.entries.map((e) => e.id));
+    const fresh: LedgerEntry[] = due.filter((d) => !existingIds.has(d.id)).map((d, i) => ({
+      id: d.id, type: d.item.type, amount: d.item.amount, currency: d.item.currency, category: d.item.category,
+      note: d.item.note, date: d.date, by: d.item.by, split: d.item.type === 'out' && d.item.split, ratio: d.item.ratio,
+      createdAt: new Date(Date.now() + i).toISOString(), sample: false, ai: false,
+      createdBy: null, tags: [], pending: false, auto: true,
+    }));
+    const lastByItem = new Map<string, string>();
+    for (const d of due) lastByItem.set(d.item.id, d.month);
+    const settings = normalizeSettings({
+      ...cache.settings,
+      recurring: cache.settings.recurring.map((r) => (lastByItem.has(r.id) ? { ...r, lastMonth: lastByItem.get(r.id) ?? r.lastMonth } : r)),
+    });
+    void mutate(
+      (current) => ({ entries: [...fresh, ...current.entries], settings }),
+      householdId
+        ? async () => {
+          await saveEntryRows(householdId, fresh, { ignoreDuplicates: true });
+          await saveSettingsRow(householdId, settings);
+        }
+        : undefined
+    ).catch(() => {
+      failedRef.current = key;
+    }).finally(() => {
+      generatingRef.current = false;
+    });
+  }, [cache, canGenerate, householdId, mutate]);
+
+  // 重新拉取时允许再试一次补记
+  useEffect(() => {
+    failedRef.current = '';
+  }, [nonce, status]);
+
   const value = useMemo<LedgerContextValue>(() => ({
     ...cache,
     status,
+    extrasReady: extrasReady || status === 'local',
     me,
     saveEntry,
     addEntries,
@@ -205,7 +272,7 @@ export function LedgerProvider({ children }: PropsWithChildren) {
     saveSettings,
     clearSamples,
     refresh: () => setNonce((n) => n + 1),
-  }), [addEntries, cache, clearSamples, deleteEntries, me, saveEntry, saveSettings, status]);
+  }), [addEntries, cache, clearSamples, deleteEntries, extrasReady, me, saveEntry, saveSettings, status]);
 
   return <LedgerContext.Provider value={value}>{children}</LedgerContext.Provider>;
 }

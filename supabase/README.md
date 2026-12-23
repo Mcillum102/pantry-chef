@@ -7,6 +7,7 @@
 - `migrations/20261114010000_keep_kitchen_on_user_delete.sql`：删账号不再连带删除厨房；收回多余表权限。
 - `migrations/20261115000000_reminders_and_nudges.sql`：提醒、按天完成记录、「催一下」消息（含权限和实时同步）。
 - `migrations/20261201000000_ledger.sql`：记账（`ledger_entries` 账目、`ledger_settings` 币种 / 汇率 / 分类 / 预算；RLS 同厨房成员、实时同步）。回滚：`rollback/20261201000000_ledger_down.sql`（会删除记账数据）。
+- `migrations/20261223000000_ledger_extras.sql`：记账增强（记账人、标签、待报销、AA 结清转账、固定开销、常用模板、分类预算）。只加列。回滚：`rollback/20261223000000_ledger_extras_down.sql`。
 - `migrations/<timestamp>_<name>.sql`：之后的所有增量变更，按时间顺序执行，尽量只新增对象，不删除旧表数据。
 - `rollback/<timestamp>_<name>_down.sql`：每个增量 migration 对应的回滚脚本，只删除该 migration 新增的对象。
 

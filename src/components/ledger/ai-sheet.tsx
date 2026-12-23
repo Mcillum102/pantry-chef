@@ -1,6 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
-import { Image, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Card, Chip, ledgerStyles, LedgerSheet, PrimaryButton } from '@/components/ledger/ledger-ui';
 import { Colors } from '@/constants/theme';
@@ -14,20 +14,29 @@ import {
   type LedgerSettings,
   type MemberId,
 } from '@/data/ledger';
+import type { SmartInventoryItem } from '@/data/ai-import';
+import { analyzeReceiptImage } from '@/services/ai-import';
 import { LedgerAiError, parseLedgerText } from '@/services/ledger-ai';
 
 const EXAMPLES = ['昨天晚饭 38.6，我付的 AA', '打车 12 刀，超市 86.4', '今天收到红包 200'];
 
-/** 智能记账：一句话或一张小票 → AI 拆成账目 → 预览确认后再记 */
+/**
+ * 智能记账：一句话或一张小票 → AI 拆成账目 → 预览确认后再记。
+ * 买菜的小票记完账后，还可以把买的东西一起加进库存。
+ */
 export function AiSheet({
-  visible, settings, today, me, onClose, onAdd,
+  visible, settings, today, me, receiptMode = false, onClose, onAdd, onAddInventory,
 }: {
   visible: boolean;
   settings: LedgerSettings;
   today: string;
   me: MemberId;
+  /** 从「拍小票」进来：照片放在最前面 */
+  receiptMode?: boolean;
   onClose: () => void;
   onAdd: (entries: EntryInput[], newCategories: { out: string[]; in: string[] }) => Promise<void>;
+  /** 把小票上的东西加进库存 */
+  onAddInventory?: (items: SmartInventoryItem[]) => void;
 }) {
   const [text, setText] = useState('');
   const [image, setImage] = useState<{ uri: string; dataUrl: string } | null>(null);
@@ -35,6 +44,10 @@ export function AiSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<AiLedgerEntry[] | null>(null);
+  // 记完账之后的「加入库存」步骤
+  const [stock, setStock] = useState<SmartInventoryItem[] | null>(null);
+  const [stockPicked, setStockPicked] = useState<ReadonlySet<string>>(new Set());
+  const [stockBusy, setStockBusy] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -44,6 +57,9 @@ export function AiSheet({
     setSaving(false);
     setError(null);
     setResults(null);
+    setStock(null);
+    setStockPicked(new Set());
+    setStockBusy(false);
   }, [visible]);
 
   async function pick(source: 'camera' | 'library') {
@@ -112,13 +128,121 @@ export function AiSheet({
     } catch {
       setError('没保存成功，检查一下网络再试。');
       setSaving(false);
+      return;
     }
+    setSaving(false);
+    // 买菜的小票：顺便识别买了什么，问要不要加进库存
+    if (image && onAddInventory && results.some((r) => r.type === 'out' && r.category === '买菜')) {
+      setResults(null);
+      setStockBusy(true);
+      setStock([]);
+      try {
+        const analysis = await analyzeReceiptImage(image.dataUrl);
+        const items = (analysis.result ?? []).filter((item) => item.name?.trim() && item.quantity > 0);
+        if (items.length === 0) {
+          onClose();
+          return;
+        }
+        setStock(items);
+        setStockPicked(new Set(items.map((item) => item.id)));
+      } catch {
+        onClose();
+      } finally {
+        setStockBusy(false);
+      }
+      return;
+    }
+    onClose();
   }
+
+  function addStock() {
+    if (!stock || !onAddInventory) return;
+    onAddInventory(stock.filter((item) => stockPicked.has(item.id)));
+    onClose();
+  }
+
+  if (stock) {
+    const count = stock.filter((item) => stockPicked.has(item.id)).length;
+    return (
+      <LedgerSheet
+        visible={visible}
+        title="加入库存？"
+        onClose={onClose}
+        footer={<PrimaryButton label={stockBusy ? '正在识别买了什么…' : `把 ${count} 样加进库存`} onPress={addStock} busy={stockBusy} disabled={count === 0} />}>
+        <Text style={ledgerStyles.hint}>账已经记好了。小票上买的这些要顺便加进库存吗？不需要的点一下取消。</Text>
+        {stock.length > 0 ? (
+          <Card>
+            {stock.map((item) => {
+              const on = stockPicked.has(item.id);
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: on }}
+                  onPress={() => setStockPicked((current) => {
+                    const next = new Set(current);
+                    if (next.has(item.id)) next.delete(item.id);
+                    else next.add(item.id);
+                    return next;
+                  })}
+                  style={styles.stockRow}>
+                  <View style={[styles.check, on && styles.checkOn]}>{on ? <Text style={styles.checkMark}>✓</Text> : null}</View>
+                  <Text style={styles.stockEmoji}>{item.emoji}</Text>
+                  <View style={ledgerStyles.flex}>
+                    <Text style={styles.resultLine}>{item.name}</Text>
+                    <Text style={ledgerStyles.hint}>{`${item.quantity} ${item.unit} · ${item.storage} · 约 ${Math.round(item.shelfDays)} 天`}</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </Card>
+        ) : null}
+        <Chip label="不用了" onPress={onClose} />
+      </LedgerSheet>
+    );
+  }
+
+  const textCardNode = (
+    <Card>
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        multiline
+        maxLength={2000}
+        placeholder={receiptMode ? '可以补充一句（可选），比如：我付的，AA' : '想记什么就怎么说，比如：昨天和朋友吃饭 AA 一共 86.4，打车 12 刀'}
+        placeholderTextColor={Colors.light.textSecondary}
+        accessibilityLabel="智能记账内容"
+        style={[ledgerStyles.input, styles.textarea]}
+      />
+      {!receiptMode ? (
+        <View style={styles.chips}>
+          {EXAMPLES.map((example) => <Chip key={example} label={example} onPress={() => setText(example)} />)}
+        </View>
+      ) : null}
+    </Card>
+  );
+  const photoCardNode = (
+    <Card>
+      <Text style={styles.cardTitle}>{receiptMode ? '拍一下小票' : '小票照片（可选）'}</Text>
+      {image ? (
+        <View style={styles.imageRow}>
+          <Image source={{ uri: image.uri }} style={styles.image} accessibilityLabel="小票预览" />
+          <Chip label="移除" danger onPress={() => setImage(null)} />
+        </View>
+      ) : (
+        <View style={ledgerStyles.row}>
+          <Chip label="拍照" onPress={() => void pick('camera')} />
+          <Chip label="从相册选" onPress={() => void pick('library')} />
+        </View>
+      )}
+      <Text style={ledgerStyles.hint}>照片会发送给 OpenAI 识别，小票只记合计一笔；买菜的小票记完后还能把东西加进库存。</Text>
+    </Card>
+  );
 
   return (
     <LedgerSheet
       visible={visible}
-      title="智能记账"
+      title={receiptMode ? '拍小票记账' : '智能记账'}
       onClose={onClose}
       footer={results
         ? <PrimaryButton label={`记下这 ${results.length} 笔`} onPress={() => void confirm()} busy={saving} disabled={results.length === 0} />
@@ -144,36 +268,8 @@ export function AiSheet({
         </>
       ) : (
         <>
-          <Card>
-            <TextInput
-              value={text}
-              onChangeText={setText}
-              multiline
-              maxLength={2000}
-              placeholder="想记什么就怎么说，比如：昨天和朋友吃饭 AA 一共 86.4，打车 12 刀"
-              placeholderTextColor={Colors.light.textSecondary}
-              accessibilityLabel="智能记账内容"
-              style={[ledgerStyles.input, styles.textarea]}
-            />
-            <View style={styles.chips}>
-              {EXAMPLES.map((example) => <Chip key={example} label={example} onPress={() => setText(example)} />)}
-            </View>
-          </Card>
-          <Card>
-            <Text style={styles.cardTitle}>小票照片（可选）</Text>
-            {image ? (
-              <View style={styles.imageRow}>
-                <Image source={{ uri: image.uri }} style={styles.image} accessibilityLabel="小票预览" />
-                <Chip label="移除" danger onPress={() => setImage(null)} />
-              </View>
-            ) : (
-              <View style={ledgerStyles.row}>
-                <Chip label="拍照" onPress={() => void pick('camera')} />
-                <Chip label="从相册选" onPress={() => void pick('library')} />
-              </View>
-            )}
-            <Text style={ledgerStyles.hint}>照片会发送给 OpenAI 识别，小票只记合计一笔。</Text>
-          </Card>
+          {receiptMode ? photoCardNode : textCardNode}
+          {receiptMode ? textCardNode : photoCardNode}
         </>
       )}
       {error ? <Text style={ledgerStyles.error}>{error}</Text> : null}
@@ -191,4 +287,9 @@ const styles = StyleSheet.create({
   amount: { color: Colors.light.text, fontSize: 22, fontWeight: '700' },
   amountIn: { color: Colors.light.primary },
   resultLine: { color: Colors.light.text, fontSize: 15 },
+  stockRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stockEmoji: { fontSize: 24 },
+  check: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center', borderRadius: 13, borderWidth: 2, borderColor: Colors.light.border },
+  checkOn: { backgroundColor: Colors.light.primary, borderColor: Colors.light.primary },
+  checkMark: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });

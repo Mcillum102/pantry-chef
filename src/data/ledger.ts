@@ -3,7 +3,10 @@
 // 日期用本地日期字符串 YYYY-MM-DD。
 
 export type MemberId = 'a' | 'b';
-export type LedgerType = 'out' | 'in';
+/** settle：AA 结清的转账（by 转给另一个人），不算支出也不算收入 */
+export type LedgerType = 'out' | 'in' | 'settle';
+/** 记一笔时能选的类型（结清只从 AA 卡片里记） */
+export type EntryKind = 'out' | 'in';
 
 export type LedgerEntry = {
   id: string;
@@ -25,6 +28,47 @@ export type LedgerEntry = {
   sample: boolean;
   /** 是 AI 识别出来的 */
   ai: boolean;
+  /** 谁记的这笔；旧数据和自动记的是 null */
+  createdBy: MemberId | null;
+  /** 标签 / 专题，比如「旅行」「搬家」 */
+  tags: string[];
+  /** 待报销 / 待退款：钱还没回来 */
+  pending: boolean;
+  /** 固定开销自动记的 */
+  auto: boolean;
+};
+
+/** 每月固定开销：到了那天自动记一笔 */
+export type RecurringItem = {
+  id: string;
+  type: EntryKind;
+  amount: number;
+  currency: string;
+  category: string;
+  note: string;
+  by: MemberId;
+  split: boolean;
+  ratio: number | null;
+  /** 每月几号（1–28） */
+  day: number;
+  /** 从哪个月开始（YYYY-MM） */
+  startMonth: string;
+  /** 已经记到哪个月了（YYYY-MM）；null 表示还没记过 */
+  lastMonth: string | null;
+  active: boolean;
+  /** 同步建的每月提醒的 id（在「提醒」里） */
+  reminderId: string | null;
+};
+
+/** 常用模板：一键记一笔 */
+export type LedgerTemplate = {
+  id: string;
+  type: EntryKind;
+  amount: number;
+  currency: string;
+  category: string;
+  note: string;
+  split: boolean;
 };
 
 export type LedgerSettings = {
@@ -37,6 +81,10 @@ export type LedgerSettings = {
   customCategories: { out: string[]; in: string[] };
   /** 每月预算，按结算币种计；0 表示没设 */
   budget: number;
+  recurring: RecurringItem[];
+  templates: LedgerTemplate[];
+  /** 分类每月预算（结算币种） */
+  categoryBudgets: Record<string, number>;
 };
 
 /* ---------- 币种和汇率 ---------- */
@@ -83,6 +131,9 @@ export const BLANK_SETTINGS: LedgerSettings = {
   ratesNote: null,
   customCategories: { out: [], in: [] },
   budget: 0,
+  recurring: [],
+  templates: [],
+  categoryBudgets: {},
 };
 
 /** 合并默认汇率：保证 CAD = 1，并且常见币种都有值 */
@@ -103,7 +154,77 @@ export function normalizeSettings(raw: Partial<LedgerSettings> | null | undefine
     ratesNote: raw?.ratesNote ?? null,
     customCategories: { out: clean(raw?.customCategories?.out), in: clean(raw?.customCategories?.in) },
     budget: Number.isFinite(raw?.budget) && (raw?.budget ?? 0) > 0 ? Number(raw?.budget) : 0,
+    recurring: cleanRecurring(raw?.recurring),
+    templates: cleanTemplates(raw?.templates),
+    categoryBudgets: cleanCategoryBudgets(raw?.categoryBudgets),
   };
+}
+
+const isMember = (v: unknown): v is MemberId => v === 'a' || v === 'b';
+const isMonth = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+const cleanText = (v: unknown, max: number) => String(v ?? '').replace(/[\r\n]/g, ' ').trim().slice(0, max);
+
+function cleanRecurring(raw: unknown): RecurringItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RecurringItem[] = [];
+  for (const item of raw.slice(0, 50)) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const amount = round(Number(r.amount), 2);
+    const currency = String(r.currency ?? '');
+    if (!(amount > 0) || !isCurrencyCode(currency) || typeof r.id !== 'string' || !isMonth(r.startMonth)) continue;
+    const day = Math.round(Number(r.day));
+    out.push({
+      id: r.id,
+      type: r.type === 'in' ? 'in' : 'out',
+      amount,
+      currency,
+      category: cleanText(r.category, 8) || '其他',
+      note: cleanText(r.note, 40),
+      by: isMember(r.by) ? r.by : 'a',
+      split: r.type !== 'in' && r.split !== false,
+      ratio: typeof r.ratio === 'number' && r.ratio > 0 && r.ratio < 1 ? r.ratio : null,
+      day: day >= 1 && day <= 28 ? day : 1,
+      startMonth: r.startMonth,
+      lastMonth: isMonth(r.lastMonth) ? r.lastMonth : null,
+      active: r.active !== false,
+      reminderId: typeof r.reminderId === 'string' ? r.reminderId : null,
+    });
+  }
+  return out;
+}
+
+function cleanTemplates(raw: unknown): LedgerTemplate[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LedgerTemplate[] = [];
+  for (const item of raw.slice(0, 20)) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const amount = round(Number(t.amount), 2);
+    const currency = String(t.currency ?? '');
+    if (!(amount > 0) || !isCurrencyCode(currency) || typeof t.id !== 'string') continue;
+    out.push({
+      id: t.id,
+      type: t.type === 'in' ? 'in' : 'out',
+      amount,
+      currency,
+      category: cleanText(t.category, 8) || '其他',
+      note: cleanText(t.note, 40),
+      split: t.type !== 'in' && t.split === true,
+    });
+  }
+  return out;
+}
+
+function cleanCategoryBudgets(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>).slice(0, 40)) {
+    const key = cleanText(name, 8);
+    const n = round(Number(value), 2);
+    if (key && n > 0 && n < 100_000_000) out[key] = n;
+  }
+  return out;
 }
 
 export function convert(amount: number, from: string, to: string, rates: Record<string, number>) {
@@ -139,12 +260,12 @@ export function formatOriginal(amount: number, currency: string) {
 
 /* ---------- 分类 ---------- */
 
-export const DEFAULT_CATEGORIES: Record<LedgerType, readonly string[]> = {
+export const DEFAULT_CATEGORIES: Record<EntryKind, readonly string[]> = {
   out: ['餐饮', '买菜', '交通', '购物', '娱乐', '旅行', '房租水电', '礼物', '医疗', '其他'],
   in: ['工资', '红包', '退款', '其他'],
 };
 
-export function categoriesOf(type: LedgerType, settings: Pick<LedgerSettings, 'customCategories'>) {
+export function categoriesOf(type: EntryKind, settings: Pick<LedgerSettings, 'customCategories'>) {
   return [...new Set([...DEFAULT_CATEGORIES[type], ...settings.customCategories[type]])];
 }
 
@@ -413,7 +534,7 @@ export function groupByDay(entries: readonly LedgerEntry[]) {
 /* ---------- 智能记账：校验 AI 返回的内容 ---------- */
 
 export type AiLedgerEntry = {
-  type: LedgerType;
+  type: EntryKind;
   amount: number;
   currency: string;
   category: string;
@@ -435,7 +556,7 @@ export function cleanAiEntries(
   for (const item of list.slice(0, 30)) {
     if (!item || typeof item !== 'object') continue;
     const e = item as Record<string, unknown>;
-    const type: LedgerType = e.type === 'in' ? 'in' : 'out';
+    const type: EntryKind = e.type === 'in' ? 'in' : 'out';
     const amount = round(Number(e.amount), 2);
     if (!(amount > 0) || amount > 100_000_000) continue;
     const currencyRaw = String(e.currency ?? '').toUpperCase();
@@ -496,4 +617,244 @@ export function categoryShares(byCategory: readonly [string, number][], limit = 
   const order = items.map((i, idx) => [i.fraction * 100 - i.percent, idx] as const).sort((a, b) => b[0] - a[0]);
   for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left -= 1) items[order[k][1]].percent += 1;
   return items;
+}
+
+/* ---------- AA：跨月累计和结清 ---------- */
+
+/**
+ * 截止到某天（含）的 AA 累计：正数表示 b 欠 a，负数表示 a 欠 b。
+ * 共同开销里对方应承担的部分算对方欠付款人的；结清转账反过来抵掉。
+ */
+export function aaBalance(
+  entries: readonly LedgerEntry[],
+  settings: Pick<LedgerSettings, 'base' | 'rates'>,
+  untilDate?: string,
+) {
+  let net = 0;
+  for (const e of entries) {
+    if (untilDate && e.date > untilDate) continue;
+    const v = inBase(e, settings);
+    if (e.type === 'out' && e.split) {
+      const shareA = v * ratioOf(e);
+      net += e.by === 'a' ? v - shareA : -shareA;
+    } else if (e.type === 'settle') {
+      // a 转给 b：a 少欠 / b 多欠 a
+      net += e.by === 'a' ? v : -v;
+    }
+  }
+  return round(net);
+}
+
+/** 累计结果换成「谁转给谁多少」；平了返回 null */
+export function balanceToSettle(net: number): { from: MemberId; to: MemberId; amount: number } | null {
+  if (Math.abs(net) < 0.005) return null;
+  return net > 0 ? { from: 'b', to: 'a', amount: round(net) } : { from: 'a', to: 'b', amount: round(-net) };
+}
+
+/* ---------- 统计：环比、月度趋势、年度总结、分类预算 ---------- */
+
+export function monthOut(entries: readonly LedgerEntry[], month: string, settings: Pick<LedgerSettings, 'base' | 'rates'>) {
+  return sumBase(entries.filter((e) => e.type === 'out' && monthOf(e.date) === month), settings);
+}
+
+/** 和上个月比：变化比例（上月是 0 时返回 null） */
+export function monthChange(current: number, previous: number) {
+  if (!(previous > 0)) return null;
+  return (current - previous) / previous;
+}
+
+/** 本月比上月涨得最多的分类 */
+export function biggestCategoryIncrease(
+  current: readonly [string, number][],
+  previous: readonly [string, number][],
+) {
+  const prev = new Map(previous);
+  let best: { name: string; delta: number } | null = null;
+  for (const [name, value] of current) {
+    const delta = value - (prev.get(name) ?? 0);
+    if (delta > 0.005 && (!best || delta > best.delta)) best = { name, delta };
+  }
+  return best;
+}
+
+/** 截止到 endMonth 的最近 count 个月，每月支出和收入 */
+export function monthlyTotals(
+  entries: readonly LedgerEntry[],
+  endMonth: string,
+  count: number,
+  settings: Pick<LedgerSettings, 'base' | 'rates'>,
+) {
+  const months = Array.from({ length: count }, (_, i) => shiftMonth(endMonth, i - count + 1));
+  const index = new Map(months.map((m, i) => [m, i]));
+  const out = months.map(() => 0);
+  const income = months.map(() => 0);
+  for (const e of entries) {
+    const i = index.get(monthOf(e.date));
+    if (i === undefined) continue;
+    if (e.type === 'out') out[i] += inBase(e, settings);
+    else if (e.type === 'in') income[i] += inBase(e, settings);
+  }
+  return months.map((month, i) => ({ month, out: out[i], in: income[i] }));
+}
+
+export function yearSummary(entries: readonly LedgerEntry[], year: number, settings: Pick<LedgerSettings, 'base' | 'rates'>) {
+  const prefix = `${year}-`;
+  const list = entries.filter((e) => e.date.startsWith(prefix));
+  const summary = summarize(list, settings);
+  const months = monthlyTotals(entries, `${year}-12`, 12, settings);
+  const outs = list.filter((e) => e.type === 'out');
+  const biggest = outs.reduce<LedgerEntry | null>((best, e) => (!best || inBase(e, settings) > inBase(best, settings) ? e : best), null);
+  const topMonth = months.reduce<{ month: string; out: number } | null>((best, m) => (m.out > 0 && (!best || m.out > best.out) ? m : best), null);
+  const activeMonths = months.filter((m) => m.out > 0).length;
+  return {
+    ...summary,
+    count: list.length,
+    months,
+    biggest,
+    topMonth,
+    avgMonthly: activeMonths ? summary.out / activeMonths : 0,
+  };
+}
+
+export type BudgetStatus = { name: string; budget: number; spent: number; ratio: number; level: 'ok' | 'warn' | 'over' };
+
+export function categoryBudgetStatus(byCategory: readonly [string, number][], budgets: Record<string, number>): BudgetStatus[] {
+  const spent = new Map(byCategory);
+  return Object.entries(budgets)
+    .map(([name, budget]) => {
+      const value = spent.get(name) ?? 0;
+      const ratio = budget > 0 ? value / budget : 0;
+      return { name, budget, spent: value, ratio, level: ratio > 1 ? 'over' as const : ratio >= 0.8 ? 'warn' as const : 'ok' as const };
+    })
+    .sort((x, y) => y.ratio - x.ratio);
+}
+
+/* ---------- 固定开销 ---------- */
+
+/** 由字符串算出固定的 UUID：两台手机同时补记同一个月，生成的 id 一样，数据库里不会重复 */
+export function stableUuid(seed: string) {
+  const hashes = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b].map((start, k) => {
+    let h = start >>> 0;
+    for (let i = 0; i < seed.length; i += 1) {
+      h ^= seed.charCodeAt(i) + k * 31;
+      h = Math.imul(h, 0x01000193) >>> 0;
+      h ^= h >>> 13;
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  });
+  const hex = hashes.join('');
+  // 标成 v4 / RFC 4122 变体，Postgres 的 uuid 类型接受任何格式正确的值
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${'89ab'[parseInt(hex[16], 16) % 4]}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export function recurringDate(month: string, day: number) {
+  return `${month}-${String(Math.min(Math.max(1, day), 28)).padStart(2, '0')}`;
+}
+
+/** 到今天为止还没记的固定开销（每个月一笔，从 startMonth 或上次记到的下一个月开始；最多往回补 12 个月） */
+export function dueRecurring(items: readonly RecurringItem[], today: string) {
+  const due: { item: RecurringItem; month: string; date: string; id: string }[] = [];
+  const thisMonth = monthOf(today);
+  for (const item of items) {
+    if (!item.active) continue;
+    let month = item.lastMonth ? shiftMonth(item.lastMonth, 1) : item.startMonth;
+    if (month < item.startMonth) month = item.startMonth;
+    const earliest = shiftMonth(thisMonth, -11);
+    if (month < earliest) month = earliest;
+    for (; month <= thisMonth; month = shiftMonth(month, 1)) {
+      const date = recurringDate(month, item.day);
+      if (date > today) break;
+      due.push({ item, month, date, id: stableUuid(`${item.id}:${month}`) });
+    }
+  }
+  return due;
+}
+
+/** 下一次自动记账的日期（到期的会在打开 App 时补记，所以这里总是之后的那次） */
+export function nextRecurringDate(item: Pick<RecurringItem, 'day' | 'startMonth' | 'lastMonth'>) {
+  const month = item.lastMonth ? shiftMonth(item.lastMonth, 1) : item.startMonth;
+  return recurringDate(month < item.startMonth ? item.startMonth : month, item.day);
+}
+
+/* ---------- 搜索、标签 ---------- */
+
+export type LedgerQuery = {
+  text: string;
+  types: LedgerType[];
+  categories: string[];
+  by: MemberId | null;
+  createdBy: MemberId | null;
+  tag: string | null;
+  pendingOnly: boolean;
+  from: string | null;
+  to: string | null;
+  min: number | null;
+  max: number | null;
+};
+
+export const EMPTY_QUERY: LedgerQuery = {
+  text: '', types: [], categories: [], by: null, createdBy: null, tag: null, pendingOnly: false, from: null, to: null, min: null, max: null,
+};
+
+export function searchEntries(entries: readonly LedgerEntry[], q: LedgerQuery, settings: Pick<LedgerSettings, 'base' | 'rates'>) {
+  const words = q.text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return entries.filter((e) => {
+    if (q.types.length && !q.types.includes(e.type)) return false;
+    if (q.categories.length && !q.categories.includes(e.category)) return false;
+    if (q.by && e.by !== q.by) return false;
+    if (q.createdBy && e.createdBy !== q.createdBy) return false;
+    if (q.tag && !e.tags.includes(q.tag)) return false;
+    if (q.pendingOnly && !e.pending) return false;
+    if (q.from && e.date < q.from) return false;
+    if (q.to && e.date > q.to) return false;
+    const v = inBase(e, settings);
+    if (q.min !== null && v < q.min - 0.005) return false;
+    if (q.max !== null && v > q.max + 0.005) return false;
+    if (words.length) {
+      const hay = `${e.note} ${e.category} ${e.tags.join(' ')} ${e.amount} ${e.currency}`.toLowerCase();
+      if (!words.every((w) => hay.includes(w))) return false;
+    }
+    return true;
+  });
+}
+
+export function cleanTag(raw: string) {
+  return raw.replace(/^#+/, '').replace(/[\s,，#]/g, '').slice(0, 10);
+}
+
+/** 所有用过的标签，最近用过的在前 */
+export function allTags(entries: readonly LedgerEntry[]) {
+  const last = new Map<string, string>();
+  for (const e of entries) for (const t of e.tags) if (!last.has(t) || e.date > (last.get(t) ?? '')) last.set(t, e.date);
+  return [...last.entries()].sort((a, b) => b[1].localeCompare(a[1])).map(([t]) => t);
+}
+
+/** 标签汇总：总支出、各自付了多少、时间范围 */
+export function tagSummary(entries: readonly LedgerEntry[], tag: string, settings: Pick<LedgerSettings, 'base' | 'rates'>) {
+  const list = entries.filter((e) => e.tags.includes(tag));
+  const dates = list.map((e) => e.date).sort();
+  return { tag, count: list.length, ...summarize(list, settings), from: dates[0] ?? null, to: dates[dates.length - 1] ?? null };
+}
+
+/* ---------- 导出 CSV ---------- */
+
+const csvCell = (value: string | number) => {
+  const text = String(value);
+  // 防止 Excel 把 = + - @ 开头的内容当公式执行
+  const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+export function toCsv(entries: readonly LedgerEntry[], settings: Pick<LedgerSettings, 'base' | 'rates'>, names: Record<MemberId, string>) {
+  const typeName = { out: '支出', in: '收入', settle: '结清转账' } as const;
+  const header = ['日期', '类型', '金额', '币种', `折合${settings.base}`, '分类', '备注', '付款人', 'AA', '记账人', '标签', '待报销'];
+  const rows = [...entries]
+    .sort((a, b) => (a.date === b.date ? a.createdAt.localeCompare(b.createdAt) : a.date.localeCompare(b.date)))
+    .map((e) => [
+      e.date, typeName[e.type], e.amount, e.currency, round(inBase(e, settings)), e.category, e.note, names[e.by],
+      e.type === 'out' && e.split ? ratioLabel(e) : '', e.createdBy ? names[e.createdBy] : e.auto ? '自动' : '',
+      e.tags.join(' '), e.pending ? '是' : '',
+    ].map(csvCell).join(','));
+  // 开头加 BOM，Excel 打开中文不乱码
+  return `\uFEFF${[header.map(csvCell).join(','), ...rows].join('\n')}`;
 }

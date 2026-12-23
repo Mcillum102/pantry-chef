@@ -5,21 +5,24 @@ import { Card, Chip, Field, ledgerStyles, LedgerSheet, PrimaryButton } from '@/c
 import { Colors } from '@/constants/theme';
 import {
   ANCHOR,
+  categoriesOf,
   CURRENCY_NAMES,
   DEFAULT_CATEGORIES,
+  formatMoney,
   isCurrencyCode,
+  type EntryKind,
   type LedgerSettings,
-  type LedgerType,
 } from '@/data/ledger';
 import { fetchCadRates, LedgerAiError } from '@/services/ledger-ai';
 
-/** 结算币种、汇率、每月预算、自定义分类、示例数据 */
+/** 结算币种、汇率、每月预算、分类预算、常用模板、自定义分类、示例数据 */
 export function SettingsSheet({
-  visible, settings, hasSamples, onClose, onSave, onLoadSamples, onClearSamples,
+  visible, settings, hasSamples, extrasReady, onClose, onSave, onLoadSamples, onClearSamples,
 }: {
   visible: boolean;
   settings: LedgerSettings;
   hasSamples: boolean;
+  extrasReady: boolean;
   onClose: () => void;
   onSave: (patch: Partial<LedgerSettings>) => Promise<void>;
   onLoadSamples: () => Promise<void>;
@@ -31,7 +34,9 @@ export function SettingsSheet({
   const [custom, setCustom] = useState(settings.customCategories);
   const [newCurrency, setNewCurrency] = useState('');
   const [newCategory, setNewCategory] = useState('');
-  const [categoryType, setCategoryType] = useState<LedgerType>('out');
+  const [categoryType, setCategoryType] = useState<EntryKind>('out');
+  const [catBudgets, setCatBudgets] = useState<Record<string, string>>({});
+  const [templates, setTemplates] = useState(settings.templates);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
@@ -43,6 +48,8 @@ export function SettingsSheet({
     setRates(Object.fromEntries(Object.entries(settings.rates).map(([code, value]) => [code, String(value)])));
     setBudget(settings.budget ? String(settings.budget) : '');
     setCustom(settings.customCategories);
+    setCatBudgets(Object.fromEntries(Object.entries(settings.categoryBudgets).map(([k, v]) => [k, String(v)])));
+    setTemplates(settings.templates);
     setMeta({ at: settings.ratesAt, note: settings.ratesNote });
     setNote(null);
     setBusy(false);
@@ -103,6 +110,11 @@ export function SettingsSheet({
       if (Number.isFinite(value) && value > 0) parsed[code] = value;
     }
     const budgetValue = Number(budget);
+    const categoryBudgets: Record<string, number> = {};
+    for (const [name, text] of Object.entries(catBudgets)) {
+      const value = Number(text);
+      if (Number.isFinite(value) && value > 0) categoryBudgets[name] = value;
+    }
     try {
       await onSave({
         base: parsed[base] || base === ANCHOR ? base : settings.base,
@@ -111,10 +123,17 @@ export function SettingsSheet({
         ratesNote: meta.note ?? '手动填写',
         customCategories: custom,
         budget: Number.isFinite(budgetValue) && budgetValue > 0 ? budgetValue : 0,
+        categoryBudgets,
+        templates,
       });
       onClose();
-    } catch {
-      setNote({ text: '没保存成功，检查一下网络再试。', error: true });
+    } catch (error) {
+      setNote({
+        text: error instanceof Error && error.message === 'ledger-extras-not-installed'
+          ? '分类预算和常用模板需要先升级数据库（见记账页顶部提示）。'
+          : '没保存成功，检查一下网络再试。',
+        error: true,
+      });
       setBusy(false);
     }
   }
@@ -146,6 +165,39 @@ export function SettingsSheet({
           <TextInput value={budget} onChangeText={setBudget} inputMode="decimal" keyboardType="decimal-pad" placeholder="0" placeholderTextColor={Colors.light.textSecondary} accessibilityLabel="每月预算" style={ledgerStyles.input} />
         </Field>
       </Card>
+
+      <Card>
+        <Field label={`分类每月预算（${base}，不设就留空；用到 80% 会变橙色）`}>
+          {categoriesOf('out', { customCategories: custom }).map((name) => (
+            <View key={name} style={ledgerStyles.row}>
+              <Text style={styles.catName} numberOfLines={1}>{name}</Text>
+              <TextInput
+                value={catBudgets[name] ?? ''}
+                onChangeText={(text) => setCatBudgets((current) => ({ ...current, [name]: text.replace(/[^0-9.]/g, '') }))}
+                inputMode="decimal"
+                keyboardType="decimal-pad"
+                placeholder="不设"
+                placeholderTextColor={Colors.light.textSecondary}
+                accessibilityLabel={`${name}每月预算`}
+                style={[ledgerStyles.input, ledgerStyles.flex]}
+              />
+            </View>
+          ))}
+          {!extrasReady ? <Text style={ledgerStyles.hint}>分类预算需要先升级数据库才能保存。</Text> : null}
+        </Field>
+      </Card>
+
+      {templates.length > 0 ? (
+        <Card>
+          <Field label="常用模板（点 ✕ 删除；新模板在「记一笔」里存）">
+            <View style={styles.chips}>
+              {templates.map((t) => (
+                <Chip key={t.id} label={`${t.note || t.category} ${formatMoney(t.amount, t.currency)} ✕`} danger onPress={() => setTemplates((current) => current.filter((x) => x.id !== t.id))} />
+              ))}
+            </View>
+          </Field>
+        </Card>
+      ) : null}
 
       <Card>
         <Field label="汇率：1 单位折合多少加币">
@@ -210,4 +262,5 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   code: { width: 48, color: Colors.light.text, fontSize: 15, fontWeight: '600' },
   unit: { width: 36, color: Colors.light.textSecondary, fontSize: 13 },
+  catName: { width: 72, color: Colors.light.text, fontSize: 15 },
 });

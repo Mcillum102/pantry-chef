@@ -14,7 +14,7 @@ const RADIUS = (SIZE - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 /** 「花在哪了」：环形图 + 图例（分类、金额、占比） */
-export function CategoryDonut({ byCategory, total, currency }: { byCategory: readonly [string, number][]; total: number; currency: string }) {
+export function CategoryDonut({ byCategory, total, currency, label = '本月支出' }: { byCategory: readonly [string, number][]; total: number; currency: string; label?: string }) {
   const shares = categoryShares(byCategory);
   if (shares.length === 0) return null;
   // 每段之间留一点缝；只有一段时不留
@@ -23,7 +23,7 @@ export function CategoryDonut({ byCategory, total, currency }: { byCategory: rea
   return (
     <View style={styles.donutRow}>
       <View style={styles.donutBox}>
-        <Svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} accessibilityLabel="本月支出分类占比">
+        <Svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} accessibilityLabel={`${label}分类占比`}>
           <Circle cx={SIZE / 2} cy={SIZE / 2} r={RADIUS} stroke={Colors.light.backgroundElement} strokeWidth={STROKE} fill="none" />
           {shares.map((item, index) => {
             const length = Math.max(0, item.fraction * CIRCUMFERENCE - gap);
@@ -48,7 +48,7 @@ export function CategoryDonut({ byCategory, total, currency }: { byCategory: rea
         </Svg>
         <View pointerEvents="none" style={styles.donutCenter}>
           <Text style={[styles.donutTotal, DisplayText]} numberOfLines={1} adjustsFontSizeToFit>{formatMoney(total, currency)}</Text>
-          <Text style={styles.donutLabel}>本月支出</Text>
+          <Text style={styles.donutLabel}>{label}</Text>
         </View>
       </View>
       <View style={styles.legend}>
@@ -125,11 +125,82 @@ export function DailyBars({ totals, month, todayDay, currency }: { totals: reado
   );
 }
 
-export function ChartCard({ title, children }: { title: string; children: ReactNode }) {
+const MONTH_CHART_HEIGHT = 130;
+
+/** 按月的支出柱状图（近 6 个月 / 全年 12 个月）：点一根看那个月；selected 那个月高亮 */
+export function MonthBars({
+  months, selected, currency, onSelect,
+}: {
+  months: readonly { month: string; out: number }[];
+  selected?: string;
+  currency: string;
+  onSelect?: (month: string) => void;
+}) {
+  const [width, setWidth] = useState(0);
+  const [picked, setPicked] = useState<string | null>(null);
+  const max = Math.max(...months.map((m) => m.out), 0);
+  const slot = width > 0 ? width / months.length : 0;
+  const barWidth = Math.max(8, Math.min(34, slot * 0.56));
+  const shown = months.find((m) => m.month === (picked ?? selected)) ?? months[months.length - 1];
+  const label = (month: string) => `${Number(month.slice(5, 7))}月`;
+  const nonZero = months.filter((m) => m.out > 0);
+  const avg = nonZero.length ? nonZero.reduce((sum, m) => sum + m.out, 0) / nonZero.length : 0;
+
+  return (
+    <View style={styles.barsWrap}>
+      <Text style={styles.barCaption}>
+        {shown ? `${shown.month.slice(0, 4)}年${label(shown.month)}　${shown.out > 0 ? '支出 ' + formatMoney(shown.out, currency) : '没有支出'}` : ''}
+        {avg > 0 ? `　·　月均 ${formatMoney(avg, currency)}` : ''}
+      </Text>
+      <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+        {width > 0 ? (
+          <Svg width={width} height={MONTH_CHART_HEIGHT} accessibilityLabel="每月支出">
+            <Defs>
+              <LinearGradient id="ledger-month-bar" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#3A8562" />
+                <Stop offset="1" stopColor="#8CC2A2" />
+              </LinearGradient>
+            </Defs>
+            {avg > 0 && max > 0 ? (
+              <Rect x={0} y={MONTH_CHART_HEIGHT - (avg / max) * (MONTH_CHART_HEIGHT - 8)} width={width} height={1} fill="#C9CEC7" />
+            ) : null}
+            {months.map((m, index) => {
+              const h = m.out > 0 && max > 0 ? Math.max(6, (m.out / max) * (MONTH_CHART_HEIGHT - 8)) : 3;
+              const x = index * slot + (slot - barWidth) / 2;
+              const on = m.month === shown?.month;
+              return (
+                <Rect
+                  key={m.month}
+                  x={x}
+                  y={MONTH_CHART_HEIGHT - h}
+                  width={barWidth}
+                  height={h}
+                  rx={Math.min(barWidth / 2, 7)}
+                  fill={m.out > 0 ? 'url(#ledger-month-bar)' : Colors.light.backgroundElement}
+                  opacity={on || !shown ? 1 : 0.55}
+                  onPress={() => {
+                    setPicked(m.month);
+                    onSelect?.(m.month);
+                  }}
+                />
+              );
+            })}
+          </Svg>
+        ) : <View style={{ height: MONTH_CHART_HEIGHT }} />}
+      </View>
+      <View style={styles.monthAxis}>
+        {months.map((m) => <Text key={m.month} style={[styles.axisText, styles.monthAxisText]}>{label(m.month)}</Text>)}
+      </View>
+    </View>
+  );
+}
+
+export function ChartCard({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
   return (
     <View style={styles.card}>
       <Text style={[styles.cardTitle, DisplayText]}>{title}</Text>
       {children}
+      {footer}
     </View>
   );
 }
@@ -152,4 +223,6 @@ const styles = StyleSheet.create({
   barCaption: { color: Colors.light.textSecondary, fontSize: 13 },
   axis: { flexDirection: 'row', justifyContent: 'space-between' },
   axisText: { color: Colors.light.textSecondary, fontSize: 12 },
+  monthAxis: { flexDirection: 'row' },
+  monthAxisText: { flex: 1, textAlign: 'center' },
 });
